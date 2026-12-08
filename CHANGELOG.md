@@ -2,7 +2,7 @@
 
 All notable changes to the Kavita extension in this fork are documented here.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
-Versions refer to the extension's `versionName` (`1.4.$versionCode`, where
+Versions refer to the extension's `versionName` (`1.6.$versionCode`, where
 `versionCode = extVersionCode + kmkVersionCode`).
 
 ## [Unreleased]
