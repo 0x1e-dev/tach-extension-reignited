@@ -16,10 +16,14 @@ android {
     sourceSets {
         named("main") {
             manifest.srcFile("AndroidManifest.xml")
-            java.setSrcDirs(listOf("src"))
-            kotlin.setSrcDirs(listOf("src"))
-            res.setSrcDirs(listOf("res"))
-            assets.setSrcDirs(listOf("assets"))
+            java.directories.clear()
+            java.directories.add("src")
+            kotlin.directories.clear()
+            kotlin.directories.add("src")
+            res.directories.clear()
+            res.directories.add("res")
+            assets.directories.clear()
+            assets.directories.add("assets")
         }
     }
 
@@ -44,12 +48,6 @@ dependencies {
 tasks {
     named("preBuild") {
         dependsOn("lintKotlin")
-    }
-
-    if (System.getenv("CI") != "true") {
-        named("lintKotlin") {
-            dependsOn("formatKotlin")
-        }
     }
 }
 

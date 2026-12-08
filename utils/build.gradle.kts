@@ -13,8 +13,10 @@ android {
 
     sourceSets {
         named("main") {
-            java.setSrcDirs(listOf("src"))
-            kotlin.setSrcDirs(listOf("src"))
+            java.directories.clear()
+            java.directories.add("src")
+            kotlin.directories.clear()
+            kotlin.directories.add("src")
         }
     }
 

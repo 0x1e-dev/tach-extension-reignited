@@ -143,11 +143,7 @@ class KavitaHelper {
                                     volume.let { v ->
                                         seriesMap.getSeries(v.seriesId)?.libraryName ?: ""
                                     },
-                                formats =
-                                    chapter.files
-                                        ?.firstOrNull()
-                                        ?.extension
-                                        ?.uppercase() ?: "",
+                                formats = chapter.files?.firstOrNull()?.extension?.uppercase() ?: "",
                                 created = chapter.created,
                                 releaseDate = chapter.releaseDate,
                             )
@@ -174,11 +170,7 @@ class KavitaHelper {
                                 number = volumeNumber,
                                 title = volume.name,
                                 pages = volume.pages,
-                                fileSize =
-                                    volume.chapters
-                                        .flatMap { it.files ?: emptyList() }
-                                        .sumOf { it.bytes }
-                                        .toDouble(),
+                                fileSize = volume.chapters.flatMap { it.files ?: emptyList() }.sumOf { it.bytes }.toDouble(),
                                 volumeNumber = volumeNumber,
                                 cleanTitle =
                                     when {
@@ -203,12 +195,7 @@ class KavitaHelper {
                                     },
                                 seriesName = seriesName,
                                 libraryName = seriesMap.getSeries(volume.seriesId)?.libraryName ?: "",
-                                formats =
-                                    volume.chapters
-                                        .flatMap { it.files ?: emptyList() }
-                                        .firstOrNull()
-                                        ?.extension
-                                        ?.uppercase() ?: "",
+                                formats = volume.chapters.flatMap { it.files ?: emptyList() }.firstOrNull()?.extension?.uppercase() ?: "",
                                 created = volume.created,
                                 releaseDate = "",
                             )
@@ -272,11 +259,7 @@ class KavitaHelper {
                                     },
                                 seriesName = seriesName,
                                 libraryName = seriesMap.getSeries(volume.seriesId)?.libraryName ?: "",
-                                formats =
-                                    chapter.files
-                                        ?.firstOrNull()
-                                        ?.extension
-                                        ?.uppercase() ?: "",
+                                formats = chapter.files?.firstOrNull()?.extension?.uppercase() ?: "",
                                 created = chapter.created,
                                 releaseDate = chapter.releaseDate,
                             )
@@ -314,11 +297,7 @@ class KavitaHelper {
                                 cleanTitle = finalCleanTitle,
                                 seriesName = seriesName,
                                 libraryName = seriesMap.getSeries(volume.seriesId)?.libraryName ?: "",
-                                formats =
-                                    chapter.files
-                                        ?.firstOrNull()
-                                        ?.extension
-                                        ?.uppercase() ?: "",
+                                formats = chapter.files?.firstOrNull()?.extension?.uppercase() ?: "",
                                 created = chapter.created,
                                 releaseDate = chapter.releaseDate,
                             )
@@ -329,11 +308,7 @@ class KavitaHelper {
                     }
 
                     ChapterType.Issue -> {
-                        val issueNum =
-                            chapter.number
-                                .toIntOrNull()
-                                ?.toString()
-                                ?.padStart(3, '0') ?: chapter.number
+                        val issueNum = chapter.number.toIntOrNull()?.toString()?.padStart(3, '0') ?: chapter.number
 
                         val variables =
                             ChapterTemplateVariables(
@@ -345,11 +320,7 @@ class KavitaHelper {
                                 volumeNumber = formatVolumeNumber(volume),
                                 cleanTitle =
                                     when {
-                                        titleName.isNotBlank() && !titleName.matches(Regex("^\\d+$")) &&
-                                            titleName.any {
-                                                it.isLetter()
-                                            }
-                                        -> {
+                                        titleName.isNotBlank() && !titleName.matches(Regex("^\\d+$")) && titleName.any { it.isLetter() } -> {
                                             titleName
                                         }
 
@@ -367,11 +338,7 @@ class KavitaHelper {
                                     },
                                 seriesName = seriesName,
                                 libraryName = seriesMap.getSeries(volume.seriesId)?.libraryName ?: "",
-                                formats =
-                                    chapter.files
-                                        ?.firstOrNull()
-                                        ?.extension
-                                        ?.uppercase() ?: "",
+                                formats = chapter.files?.firstOrNull()?.extension?.uppercase() ?: "",
                                 created = chapter.created,
                                 releaseDate = chapter.releaseDate,
                             )
@@ -412,8 +379,8 @@ class KavitaHelper {
                             // Volume 1 -> 0.0001
                             ChapterType.SingleFileVolume -> rawNum / KavitaConstants.VOLUME_NUMBER_OFFSET
 
-                            // Special 100k -> 0.00001
-                            ChapterType.Special -> rawNum / KavitaConstants.SPECIAL_NUMBER_OFFSET
+                            // Specials have no meaningful number; order comes from the source list
+                            ChapterType.Special -> KavitaConstants.UNNUMBERED
                         }
                     }
                 }
@@ -421,11 +388,12 @@ class KavitaHelper {
             url = "/Chapter/${chapter.id}"
 
             // Only apply salt to Chapters.
-            // DO NOT apply to Volume or Special as it corrupts the 0.0001/0.00001 sorting logic.
+            // Volumes: would mess up ordering (0.0001+0.002 jumps past volume 2)
+            // Specials: rely on -2 sentinel which needs to remain -2
             if (chapter.fileCount > 1 &&
                 (type == ChapterType.Regular || type == ChapterType.Chapter || type == ChapterType.Issue)
             ) {
-                chapter_number += 0.001f * chapter.fileCount
+                chapter_number += 0.001f * chapter.fileCount.coerceAtMost(99)
                 url = "$url?split=${chapter.fileCount}"
             }
 
@@ -462,10 +430,7 @@ class KavitaHelper {
                         },
                     fileSize =
                         if (singleFileVolumeNumber != null) {
-                            volume.chapters
-                                .flatMap { it.files ?: emptyList() }
-                                .sumOf { it.bytes }
-                                .toDouble()
+                            volume.chapters.flatMap { it.files ?: emptyList() }.sumOf { it.bytes }.toDouble()
                         } else {
                             chapter.files?.sumOf { it.bytes }?.toDouble() ?: 0.0
                         },
@@ -495,20 +460,9 @@ class KavitaHelper {
                                 // Generate fallback based on chapter type and volume info
                                 val chNum =
                                     when (type) {
-                                        ChapterType.Regular, ChapterType.Chapter -> {
-                                            formatChapterNumber(chapter)
-                                        }
-
-                                        ChapterType.Issue -> {
-                                            chapter.number
-                                                .toIntOrNull()
-                                                ?.toString()
-                                                ?.padStart(3, '0') ?: chapter.number
-                                        }
-
-                                        else -> {
-                                            ""
-                                        }
+                                        ChapterType.Regular, ChapterType.Chapter -> formatChapterNumber(chapter)
+                                        ChapterType.Issue -> chapter.number.toIntOrNull()?.toString()?.padStart(3, '0') ?: chapter.number
+                                        else -> ""
                                     }
                                 val volNum = formatVolumeNumber(volume)
                                 when {
@@ -526,16 +480,9 @@ class KavitaHelper {
                         },
                     formats =
                         if (singleFileVolumeNumber != null) {
-                            volume.chapters
-                                .flatMap { it.files ?: emptyList() }
-                                .firstOrNull()
-                                ?.extension
-                                ?.uppercase() ?: ""
+                            volume.chapters.flatMap { it.files ?: emptyList() }.firstOrNull()?.extension?.uppercase() ?: ""
                         } else {
-                            chapter.files
-                                ?.firstOrNull()
-                                ?.extension
-                                ?.uppercase() ?: ""
+                            chapter.files?.firstOrNull()?.extension?.uppercase() ?: ""
                         },
                     created = chapter.created,
                     releaseDate = chapter.releaseDate,
@@ -551,6 +498,9 @@ class KavitaHelper {
 
             scanlator = processChapterTemplate(scanlatorFormat, scanlatorVariables)
         }
+
+    // Strips the markers chapterFromVolume may append to a chapter URL
+    internal fun cleanChapterUrl(url: String): String = url.substringBefore("_").substringBefore("?")
 
     internal fun formatVolumeNumber(volume: VolumeDto): String =
         when {
@@ -593,11 +543,7 @@ class KavitaHelper {
             number.toInt().toString()
         } else {
             // Use String.format to avoid scientific notation for very small decimals
-            String
-                .format("%.10f", number)
-                .replace(",", ".")
-                .trimEnd('0')
-                .trimEnd('.')
+            String.format("%.10f", number).replace(",", ".").trimEnd('0').trimEnd('.')
         }
 
     internal fun cleanChapterTitle(
@@ -843,30 +789,24 @@ class KavitaHelper {
         tags: List<String>,
     ): Triple<String?, List<String>, Pair<List<String>, List<String>>> {
         val demographicKeywords = listOf("Shounen", "Seinen", "Josei", "Shoujo", "Hentai", "Doujinshi")
-        val formatKeywords =
-            listOf(
-                "Long Strip", "4-koma", "4 Koma", "Full Color", "Full Colour",
-                "Color", "Colour", "Graphic Novel", "Manga", "Manhua", "Manhwa",
-            )
+        val formatKeywords = listOf("Long Strip", "4-koma", "4 Koma", "Full Color", "Full Colour", "Color", "Colour", "Graphic Novel", "Manga", "Manhua", "Manhwa")
 
         val foundDemographic =
-            demographicKeywords
-                .firstOrNull { demo ->
-                    genres.any { it.equals(demo, ignoreCase = true) } ||
-                        tags.any { it.equals(demo, ignoreCase = true) }
-                }?.let { demo ->
-                    // Get the actual matched keyword with correct case
-                    genres.find { it.equals(demo, ignoreCase = true) }
-                        ?: tags.find { it.equals(demo, ignoreCase = true) }
-                }
+            demographicKeywords.firstOrNull { demo ->
+                genres.any { it.equals(demo, ignoreCase = true) } ||
+                    tags.any { it.equals(demo, ignoreCase = true) }
+            }?.let { demo ->
+                // Get the actual matched keyword with correct case
+                genres.find { it.equals(demo, ignoreCase = true) }
+                    ?: tags.find { it.equals(demo, ignoreCase = true) }
+            }
 
         // Find ALL matching formats, preserving original case
         val foundFormats =
-            formatKeywords
-                .mapNotNull { formats ->
-                    genres.find { it.equals(formats, ignoreCase = true) }
-                        ?: tags.find { it.equals(formats, ignoreCase = true) }
-                }.distinct()
+            formatKeywords.mapNotNull { formats ->
+                genres.find { it.equals(formats, ignoreCase = true) }
+                    ?: tags.find { it.equals(formats, ignoreCase = true) }
+            }.distinct()
 
         val filteredGenres =
             genres.filterNot { genre ->
@@ -878,7 +818,8 @@ class KavitaHelper {
                 .filterNot { tag ->
                     tag.equals(foundDemographic, ignoreCase = true) ||
                         foundFormats.any { it.equals(tag, ignoreCase = true) }
-                }.filterNot { tag -> filteredGenres.any { genre -> genre.equals(tag, ignoreCase = true) } }
+                }
+                .filterNot { tag -> filteredGenres.any { genre -> genre.equals(tag, ignoreCase = true) } }
 
         return Triple(foundDemographic, foundFormats, filteredGenres to filteredTags)
     }
@@ -914,11 +855,7 @@ class KavitaHelper {
                 tags.forEach { add("Tags:$it") }
             }.joinToString(", ")
         } else {
-            (genres + tags + formats)
-                .toSet()
-                .toList()
-                .sorted()
-                .joinToString(", ")
+            (genres + tags + formats).toSet().toList().sorted().joinToString(", ")
         }
 
     /**
@@ -984,8 +921,7 @@ class KavitaHelper {
 
     /**
      * Processes a template string with chapter variables
-     * Available variables: $Type, $No, $Title, $CleanTitle, $Pages, $Size, $Volume,
-     * $SeriesName, $LibraryName, $Format, $Created, $ReleaseDate
+     * Available variables: $Type, $No, $Title, $CleanTitle, $Pages, $Size, $Volume, $SeriesName, $LibraryName, $Format, $Created, $ReleaseDate
      */
     fun processChapterTemplate(
         template: String,
@@ -1018,11 +954,7 @@ class KavitaHelper {
         replacements["ReleaseDate"] = variables.releaseDate
 
         // Debug logging before processing
-        Log.d(
-            "KavitaHelper",
-            "Template processing - BEFORE: template='$template', " +
-                "seriesName='${variables.seriesName}', libraryName='${variables.libraryName}'",
-        )
+        Log.d("KavitaHelper", "Template processing - BEFORE: template='$template', seriesName='${variables.seriesName}', libraryName='${variables.libraryName}'")
 
         // Process the template
         var result = template
