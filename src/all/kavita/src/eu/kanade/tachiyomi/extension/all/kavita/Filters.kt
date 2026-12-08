@@ -143,7 +143,7 @@ class UserRatingSeparator : Filter.Separator()
 
 class PeopleHeaderFilter(
     name: String,
-) : Filter.Header(name.toString())
+) : Filter.Header(name)
 
 class PeopleSeparatorFilter : Filter.Separator()
 

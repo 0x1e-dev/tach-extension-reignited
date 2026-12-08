@@ -381,8 +381,6 @@ class KavitaHelper {
 
                             // Specials have no meaningful number; order comes from the source list
                             ChapterType.Special -> KavitaConstants.UNNUMBERED
-
-                            else -> rawNum
                         }
                     }
                 }

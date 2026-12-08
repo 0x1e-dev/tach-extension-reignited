@@ -14,7 +14,8 @@ android {
     sourceSets {
         named("main") {
             manifest.srcFile("AndroidManifest.xml")
-            res.setSrcDirs(listOf("res"))
+            res.directories.clear()
+            res.directories.add("res")
         }
     }
 

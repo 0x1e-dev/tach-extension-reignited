@@ -95,6 +95,8 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.runCatching
 
+// HttpSource 1.6 deprecates the *Request/*Parse hooks; the suspend API here still builds on them.
+@Suppress("OVERRIDE_DEPRECATION")
 class Kavita(
     private val suffix: String = "",
 ) : HttpSource(),
@@ -2795,8 +2797,8 @@ class Kavita(
 
             // Restore template settings with defaults
             preferences.edit()
-                .putString(CHAPTER_TITLE_FORMAT_PREF, currentChapterTitleFormat ?: KavitaConstants.CHAPTER_TITLE_FORMAT_DEFAULT)
-                .putString(SCANLATOR_FORMAT_PREF, currentScanlatorFormat ?: KavitaConstants.SCANLATOR_FORMAT_DEFAULT)
+                .putString(CHAPTER_TITLE_FORMAT_PREF, currentChapterTitleFormat)
+                .putString(SCANLATOR_FORMAT_PREF, currentScanlatorFormat)
                 .commit()
 
             invalidateSession()
