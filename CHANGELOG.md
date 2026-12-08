@@ -7,6 +7,28 @@ Versions refer to the extension's `versionName` (`1.4.$versionCode`, where
 
 ## [Unreleased]
 
+## [1.6.33]
+
+### Changed
+
+- Moved to extension library 1.6 (`tachiyomix`), merged from upstream
+  [Kareadita/tach-extension](https://github.com/Kareadita/tach-extension).
+  Mihon dropped 1.4 support, so 1.4.x builds no longer load. Apps without
+  1.6 support will not get this update.
+- Also from upstream: custom HTTP headers for reverse proxies, rewritten OPDS
+  URL parsing and login, support for servers without `coverImage`, smart
+  filter "match any" fix, Suwayomi preferences crash fix, special ordering and
+  merged-chapter fixes, unit tests.
+
+### Fixed
+
+- App crash (`NoClassDefFoundError: kotlinx/coroutines/Job$-CC`) when a list
+  load was cancelled. Caused by building with `minSdk 21`; now 26.
+  Correction to 1.4.32: the `GeneratedSerializer$-CC` crash most likely had the
+  same cause, not the `kotlinx-serialization` version.
+- HTTP 400 (`chapterId=/Chapter/{id}`) in the page list fallback
+  (upstream [#70](https://github.com/Kareadita/tach-extension/issues/70)).
+
 ## [1.4.32] - 2026-09-17
 
 ### Changed

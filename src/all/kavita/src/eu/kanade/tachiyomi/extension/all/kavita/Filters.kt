@@ -1,11 +1,11 @@
 package eu.kanade.tachiyomi.extension.all.kavita
 
-import eu.kanade.tachiyomi.extension.all.kavita.KavitaConstants.NO_SMART_FILTER_SELECTED
+import eu.kanade.tachiyomi.extension.all.kavita.KavitaConstants.noSmartFilterSelected
 import eu.kanade.tachiyomi.source.model.Filter
 
 class SmartFiltersFilter(
     smartFilters: Array<String>,
-) : Filter.Select<String>("Smart Filters", arrayOf(NO_SMART_FILTER_SELECTED) + smartFilters)
+) : Filter.Select<String>("Smart Filters", arrayOf(noSmartFilterSelected) + smartFilters)
 
 class SortFilter(
     sortables: Array<String>,
@@ -143,7 +143,7 @@ class UserRatingSeparator : Filter.Separator()
 
 class PeopleHeaderFilter(
     name: String,
-) : Filter.Header(name)
+) : Filter.Header(name.toString())
 
 class PeopleSeparatorFilter : Filter.Separator()
 

@@ -45,12 +45,6 @@ tasks {
     named("preBuild") {
         dependsOn("lintKotlin")
     }
-
-    if (System.getenv("CI") != "true") {
-        named("lintKotlin") {
-            dependsOn("formatKotlin")
-        }
-    }
 }
 
 tasks.register("printDependentExtensions") {

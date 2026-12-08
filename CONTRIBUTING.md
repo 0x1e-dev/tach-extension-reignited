@@ -279,8 +279,8 @@ apply from: "$rootDir/common.gradle"
 | `extVersionCode` | The extension version code. This must be a positive integer and incremented with any change to the code.                                                                               |
 | `isNsfw`         | (Optional, defaults to `false`) Flag to indicate that a source contains NSFW content.                                                                                                  |
 
-The extension's version name is generated automatically by concatenating `1.4` and `extVersionCode`.
-With the example used above, the version would be `1.4.1`.
+The extension's version name is generated automatically by concatenating `1.6` (the extension library version) and the version code.
+With the example used above, the version would be `1.6.1`.
 
 ### Core dependencies
 
