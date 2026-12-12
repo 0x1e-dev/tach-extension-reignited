@@ -23,6 +23,12 @@ Versions refer to the extension's `versionName` (`1.7.$versionCode`, where
   synced with the Kavita tracker. A series you opened before this update keeps
   its old numbers until you refresh its chapter list, and volumes already marked
   as read stay marked.
+- With "Allowed Libraries on Latest/Popular Feeds" set, browsing or searching
+  could stop early with "No results found" and hide the rest of the list. The
+  server now filters by library, so pages are full.
+- Search now follows "Allowed Libraries in Search". It used the Latest/Popular
+  setting before. If you set only that one, search shows all libraries again;
+  set the search one too to keep it restricted.
 
 ## [1.6.33]
 
