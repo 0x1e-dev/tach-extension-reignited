@@ -1116,8 +1116,20 @@ class Kavita(
     ): SMangaUpdate {
         val updatedManga = if (fetchDetails) loadMangaDetails(manga) else manga
         val updatedChapters = if (fetchChapters) loadChapterList(manga) else chapters
-        return SMangaUpdate(updatedManga, updatedChapters)
+        // Fetched only if the app asks for it
+        return SMangaUpdate({ updatedManga }, { updatedChapters }) { loadRelated(manga) }
     }
+
+    private suspend fun loadRelated(manga: SManga): List<SManga> =
+        withContext(Dispatchers.IO) {
+            relatedMangaListParse(client.newCall(relatedMangaListRequest(manga)).await())
+        }
+
+    private fun chapterThumbnail(chapterId: Int): SChapter.Thumbnail =
+        SChapter.Thumbnail(
+            "$apiUrl/image/chapter-cover?chapterId=$chapterId&apiKey=$apiKey",
+            aspectRatio = 2.0 / 3.0,
+        )
 
     /**
      * Komikku dual-host entry points (mihonapp stubs omit these; present on the class
@@ -1213,6 +1225,33 @@ class Kavita(
         }
     }
 
+    private fun SManga.applyMetadata(
+        meta: SeriesDetailPlusDto,
+        seriesDto: SeriesDto,
+        score: Float,
+    ) {
+        altTitles = altTitles(seriesDto.name, seriesDto.localizedName, seriesDto.originalName)
+        language = meta.language?.takeIf { it.isNotBlank() }
+        contentRating = contentRating(meta.ageRating)
+        rating = rating(score)
+        externalLinks = externalLinks(meta.webLinks)
+        trackers = trackerIds(meta.webLinks, seriesDto.aniListId, seriesDto.malId, seriesDto.mangaBakaId)
+        extraInfo =
+            listOf(
+                "info_publisher" to meta.publishers.joinToString { it.name },
+                "info_translator" to meta.translators.joinToString { it.name },
+                "info_release_year" to meta.releaseYear.takeIf { it > 0 }?.toString().orEmpty(),
+            ).filter { it.second.isNotBlank() }
+                .map { SManga.ExtraInfo(intl[it.first], it.second) }
+        val isLongStrip =
+            helper.isWebtoonOrLongStrip(
+                genres = meta.genres.map { it.title },
+                tags = meta.tags.map { it.title },
+                libraryName = seriesDto.libraryName,
+            )
+        readingMode = if (isLongStrip) SManga.ReadingMode.LongStrip else null
+    }
+
     fun mangaDetailsParse(response: Response): SManga {
         val result =
             try {
@@ -1224,7 +1263,8 @@ class Kavita(
                 throw IOException("${intl["version_exceptions_chapters_parse"]}\n${intl["check_version"]}")
             }
         val existingSeries = series.find { dto -> dto.id == result.seriesId }
-        val ratingLine =
+        val fallbackScore = result.ratings.firstOrNull()?.averageScore ?: 0f
+        val score =
             try {
                 val responsePlus =
                     try {
@@ -1241,35 +1281,24 @@ class Kavita(
 
                 if (responsePlus == null || !responsePlus.isSuccessful) {
                     // Fallback: just get ratings from the main metadata
-                    val score = result.ratings.firstOrNull()?.averageScore ?: 0f
-                    if (score > 0) "⭐ Score: ${"%.1f".format(score)}\n" else ""
+                    fallbackScore
                 } else {
                     val rawResponse = responsePlus.body.string()
                     if (rawResponse.isBlank() || rawResponse.trim().startsWith("<")) {
                         Log.e(LOG_TAG, "Invalid response for series-detail-plus: $rawResponse")
-                        val score = result.ratings.firstOrNull()?.averageScore ?: 0f
-                        if (score > 0) "⭐ Score: ${"%.1f".format(score)}\n" else ""
+                        fallbackScore
                     } else {
-                        try {
-                            val detailPlusWrapper = json.decodeFromString<SeriesDetailPlusWrapperDto>(rawResponse)
-                            val score =
-                                detailPlusWrapper.series?.averageScore?.takeIf { it > 0f }
-                                    ?: detailPlusWrapper.ratings?.firstOrNull()?.averageScore
-                                    ?: result.ratings.firstOrNull()?.averageScore
-                                    ?: 0f
-                            if (score > 0) "⭐ Score: ${"%.1f".format(score)}\n" else ""
-                        } catch (e: Exception) {
-                            Log.e(LOG_TAG, "Error parsing series detail plus, using fallback", e)
-                            val score = result.ratings.firstOrNull()?.averageScore ?: 0f
-                            if (score > 0) "⭐ Score: ${"%.1f".format(score)}\n" else ""
-                        }
+                        val detailPlusWrapper = json.decodeFromString<SeriesDetailPlusWrapperDto>(rawResponse)
+                        detailPlusWrapper.series?.averageScore?.takeIf { it > 0f }
+                            ?: detailPlusWrapper.ratings?.firstOrNull()?.averageScore
+                            ?: fallbackScore
                     }
                 }
             } catch (e: Exception) {
                 Log.e(LOG_TAG, "Error fetching ratings, using fallback", e)
-                val score = result.ratings.firstOrNull()?.averageScore ?: 0f
-                if (score > 0) "⭐ Score: ${"%.1f".format(score)}\n" else ""
+                fallbackScore
             }
+        val ratingLine = if (score > 0) "⭐ Score: ${"%.1f".format(score)}\n" else ""
         if (existingSeries != null) {
             val genreTitles = result.genres.map { it.title }
             val tagTitles = result.tags.map { it.title }
@@ -1303,6 +1332,7 @@ class Kavita(
                 )
 
             manga.thumbnail_url = resolveThumbnailUrl(result.seriesId)
+            manga.applyMetadata(result, existingSeries, score)
 
             manga.status =
                 when (result.publicationStatus) {
@@ -1353,6 +1383,7 @@ class Kavita(
                 )
 
             title = serieDto.name
+            applyMetadata(result, serieDto, score)
             status =
                 when (result.publicationStatus) {
                     4 -> SManga.PUBLISHING_FINISHED
@@ -1603,6 +1634,7 @@ class Kavita(
                         0L
                     }
                 number = item.order.toString()
+                item.chapterId?.takeIf { it > 0 }?.let { thumbnail = chapterThumbnail(it) }
                 scanlators = listOf(item.seriesName)
             }
         }
@@ -1929,6 +1961,7 @@ class Kavita(
 
                     // For singleFileVolume, ensure the scanlator field reflects webtoon terminology
                     sChapter.scanlators = listOf(if (isWebtoon) "Season" else "Volume")
+                    if (chapter.hasCover) sChapter.thumbnail = chapterThumbnail(chapter.id)
                     allChapters.add(helper.sortKey(chapter, volume, libraryType) to sChapter)
                 } else {
                     // Handle Regular Chapters, Issues, and Specials
@@ -1945,6 +1978,7 @@ class Kavita(
                                 scanlatorFormat = preferences.scanlatorFormat,
                             )
 
+                        if (chapter.hasCover) sChapter.thumbnail = chapterThumbnail(chapter.id)
                         allChapters.add(helper.sortKey(chapter, volume, libraryType) to sChapter)
                     }
                 }

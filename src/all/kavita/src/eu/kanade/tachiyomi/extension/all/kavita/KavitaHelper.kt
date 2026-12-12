@@ -390,6 +390,10 @@ class KavitaHelper {
 
                 ChapterType.Regular, ChapterType.Chapter, ChapterType.Issue -> {
                     number = formatNumber(sortKey(chapter, volume, libraryType))
+                    // Loose chapters and specials sit in sentinel volumes, far below and above these
+                    if (volume.minNumber > 0 && volume.minNumber < -KavitaConstants.UNNUMBERED_VOLUME) {
+                        this.volume = formatNumber(volume.minNumber)
+                    }
                 }
             }
 

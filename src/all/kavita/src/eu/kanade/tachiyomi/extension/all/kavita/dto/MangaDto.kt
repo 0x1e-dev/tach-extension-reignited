@@ -73,6 +73,9 @@ data class SeriesDto(
     val libraryId: Int,
     val libraryName: String? = "",
     val ratings: List<RatingDto> = emptyList(),
+    val aniListId: Int = 0,
+    val malId: Long = 0,
+    val mangaBakaId: Int = 0,
 )
 
 @Serializable
@@ -88,6 +91,12 @@ data class SeriesDetailPlusDto(
     val publicationStatus: Int? = null,
     val averageScore: Float = 0f,
     val ratings: List<RatingDto> = emptyList(),
+    val ageRating: Int? = null,
+    val releaseYear: Int = 0,
+    val language: String? = null,
+    val webLinks: String? = null,
+    val publishers: List<MetadataPeople> = emptyList(),
+    val translators: List<MetadataPeople> = emptyList(),
 ) {
     // Helper function to get the library name from SeriesDto if needed
     fun getLibraryName(seriesDto: SeriesDto?): String? =

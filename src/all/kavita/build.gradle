@@ -17,6 +17,7 @@ dependencies {
     // JVM unit tests (./gradlew :src:all:kavita:testDebugUnitTest) — not packaged into the APK.
     // okhttp is compileOnly on the main source set; tests need it at runtime for OpdsUrlParser.
     testImplementation(libs.junit)
+    testImplementation(libs.tachiyomi.lib)
     testImplementation(libs.kotlin.stdlib)
     testImplementation(libs.okhttp)
     testImplementation(libs.kotlin.json)

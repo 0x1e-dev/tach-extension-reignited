@@ -7,6 +7,10 @@ Versions refer to the extension's `versionName` (`1.7.$versionCode`, where
 
 ## [Unreleased]
 
+### Added
+
+- Chapter thumbnails, related series, volume numbers for chapters that belong to a volume, and more series information: alternative titles, language, age rating, score, web links, tracker ids, publisher, translator and release year. What is shown depends on the app.
+
 ### Changed
 
 - Moved to extension library 1.7 (`tachiyomix`). Apps without 1.7 support will
