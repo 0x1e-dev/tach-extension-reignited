@@ -7,6 +7,12 @@ Versions refer to the extension's `versionName` (`1.6.$versionCode`, where
 
 ## [Unreleased]
 
+### Fixed
+
+- With "Allowed Libraries on Latest/Popular Feeds" set, browsing or searching
+  could stop early with "No results found" and hide the rest of the list. The
+  server now filters by library, so pages are full.
+
 ## [1.6.33]
 
 ### Changed

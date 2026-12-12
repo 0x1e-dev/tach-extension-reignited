@@ -42,6 +42,7 @@ import eu.kanade.tachiyomi.extension.all.kavita.dto.SortFieldEnum
 import eu.kanade.tachiyomi.extension.all.kavita.dto.SortOptions
 import eu.kanade.tachiyomi.extension.all.kavita.dto.VolumeDto
 import eu.kanade.tachiyomi.extension.all.kavita.dto.applyHideEpub
+import eu.kanade.tachiyomi.extension.all.kavita.dto.restrictToLibraries
 import eu.kanade.tachiyomi.lib.i18n.Intl
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.POST
@@ -418,6 +419,7 @@ class Kavita(
                 MangaFormat.Epub.format.toString(),
             )
         }
+        filter.restrictToFeedLibraries()
 
         val payload = json.encodeToJsonElement(filter).toString()
         return POST(
@@ -442,6 +444,7 @@ class Kavita(
                 MangaFormat.Epub.format.toString(),
             )
         }
+        filter.restrictToFeedLibraries()
 
         val payload = json.encodeToJsonElement(filter).toString()
         return prepareRequest(page, payload)
@@ -504,6 +507,7 @@ class Kavita(
                     decoded_filter.applyHideEpub(
                         !preferences.getBoolean(SHOW_EPUB_PREF, SHOW_EPUB_DEFAULT),
                     )
+                    decoded_filter.restrictToFeedLibraries()
 
                     // Make request with selected filters
                     val url =
@@ -997,6 +1001,7 @@ class Kavita(
                 MangaFormat.Epub.format.toString(),
             )
         }
+        filterV2.restrictToFeedLibraries()
         val payload = json.encodeToJsonElement(filterV2).toString()
         Log.d(LOG_TAG, "Search payload: $payload")
         Log.d(LOG_TAG, "Filter statements: ${filterV2.statements}")
@@ -2684,6 +2689,22 @@ class Kavita(
         get() = getStringSet(KavitaConstants.allowedLibrariesSearchPref, emptySet()) ?: emptySet()
 
     // Helper functions for library filtering
+
+    // The server has to do the filtering: Mihon stops paging at a page the client filtered empty.
+    private fun FilterV2Dto.restrictToFeedLibraries() {
+        val allowed = preferences.allowedLibrariesFeed
+        if (allowed.isEmpty()) return
+        // The first browse can run before the metadata load has finished.
+        val libraries =
+            libraryListMeta.ifEmpty {
+                runCatching {
+                    loadMetadata<List<MetadataLibrary>>("$apiUrl/Library/libraries", loginGeneration.get())
+                }.onFailure { Log.e(LOG_TAG, "Failed to load libraries for feed filtering", it) }
+                    .getOrDefault(emptyList())
+            }
+        restrictToLibraries(libraries.filter { it.name in allowed }.map { it.id })
+    }
+
     private fun isLibraryAllowedForFeed(manga: SManga): Boolean {
         val allowedLibraries = preferences.allowedLibrariesFeed
         if (allowedLibraries.isEmpty()) return true // No filtering applied
