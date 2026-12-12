@@ -309,7 +309,10 @@ class Kavita(
      * Custom implementation for fetch popular, latest and search
      * Handles and logs errors to provide a more detailed exception to the users.
      */
-    private suspend fun fetch(request: Request): MangasPage =
+    private suspend fun fetch(
+        request: Request,
+        parse: (Response) -> MangasPage,
+    ): MangasPage =
         withContext(Dispatchers.IO) {
             try {
                 val response = client.newCall(request).await()
@@ -317,16 +320,16 @@ class Kavita(
                     val code = response.code
                     throw IOException("Http Error: $code\n ${intl["http_errors_$code"]}\n${intl["check_version"]}")
                 }
-                popularMangaParse(response)
+                parse(response)
             } catch (e: Exception) {
                 Log.e(LOG_TAG, "Error fetching manga", e)
                 throw e
             }
         }
 
-    override suspend fun getPopularManga(page: Int): MangasPage = fetch(popularMangaRequest(page))
+    override suspend fun getPopularManga(page: Int): MangasPage = fetch(popularMangaRequest(page), ::popularMangaParse)
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage = fetch(latestUpdatesRequest(page))
+    override suspend fun getLatestUpdates(page: Int): MangasPage = fetch(latestUpdatesRequest(page), ::popularMangaParse)
 
     override suspend fun getSearchManga(
         page: Int,
@@ -342,7 +345,7 @@ class Kavita(
             }
 
             else -> { // Regular searches (including Want to Read)
-                fetch(searchMangaRequest(page, query, filters))
+                fetch(searchMangaRequest(page, query, filters), ::searchMangaParse)
             }
         }
     }
@@ -355,35 +358,29 @@ class Kavita(
                 .use(::chapterListParse)
         }
 
-    override fun popularMangaParse(response: Response): MangasPage {
+    override fun popularMangaParse(response: Response): MangasPage = parseSeries(response, preferences.allowedLibrariesFeed)
+
+    private fun parseSeries(
+        response: Response,
+        allowedLibraries: Set<String>,
+    ): MangasPage {
         try {
             val result = response.parseAs<List<SeriesDto>>()
             series = result
             result.forEach { helper.seriesMap.addSeries(it) }
 
-            Log.d(LOG_TAG, "Parsing ${result.size} series for popular feed")
+            val allowed = result.filter { allowedLibraries.isEmpty() || it.libraryName in allowedLibraries }
 
-            val allManga =
-                result.map<SeriesDto, SManga> { item ->
-                    helper.createSeriesDto(item, apiUrl, apiKey)
-                }
+            Log.d(LOG_TAG, "Parsed ${result.size} series, ${allowed.size} in allowed libraries")
 
-            Log.d(LOG_TAG, "Created ${allManga.size} titles")
-
-            val filteredManga =
-                allManga.filter { manga ->
-                    isLibraryAllowedForFeed(manga)
-                }
-
-            Log.d(LOG_TAG, "After filtering: ${filteredManga.size} titles remain")
-
-            if (filteredManga.isEmpty()) {
+            if (allowed.isEmpty()) {
                 Log.w(LOG_TAG, "All titles were filtered out. This might indicate a library name mismatch.")
                 Log.d(LOG_TAG, "Available library names in series: ${result.map { it.libraryName }.distinct()}")
-                Log.d(LOG_TAG, "Allowed libraries from preferences: ${preferences.allowedLibrariesFeed}")
+                Log.d(LOG_TAG, "Allowed libraries from preferences: $allowedLibraries")
             }
 
-            return MangasPage(filteredManga, helper.hasNextPage(response))
+            val mangaList = allowed.map { helper.createSeriesDto(it, apiUrl, apiKey) }
+            return MangasPage(mangaList, helper.hasNextPage(response))
         } catch (e: Exception) {
             Log.e(LOG_TAG, "Unhandled exception", e)
             throw IOException(intl["check_version"])
@@ -419,7 +416,7 @@ class Kavita(
                 MangaFormat.Epub.format.toString(),
             )
         }
-        filter.restrictToFeedLibraries()
+        filter.restrictToAllowedLibraries(preferences.allowedLibrariesFeed)
 
         val payload = json.encodeToJsonElement(filter).toString()
         return POST(
@@ -444,7 +441,7 @@ class Kavita(
                 MangaFormat.Epub.format.toString(),
             )
         }
-        filter.restrictToFeedLibraries()
+        filter.restrictToAllowedLibraries(preferences.allowedLibrariesFeed)
 
         val payload = json.encodeToJsonElement(filter).toString()
         return prepareRequest(page, payload)
@@ -507,7 +504,7 @@ class Kavita(
                     decoded_filter.applyHideEpub(
                         !preferences.getBoolean(SHOW_EPUB_PREF, SHOW_EPUB_DEFAULT),
                     )
-                    decoded_filter.restrictToFeedLibraries()
+                    decoded_filter.restrictToAllowedLibraries(preferences.allowedLibrariesSearch)
 
                     // Make request with selected filters
                     val url =
@@ -1001,7 +998,7 @@ class Kavita(
                 MangaFormat.Epub.format.toString(),
             )
         }
-        filterV2.restrictToFeedLibraries()
+        filterV2.restrictToAllowedLibraries(preferences.allowedLibrariesSearch)
         val payload = json.encodeToJsonElement(filterV2).toString()
         Log.d(LOG_TAG, "Search payload: $payload")
         Log.d(LOG_TAG, "Filter statements: ${filterV2.statements}")
@@ -2175,28 +2172,7 @@ class Kavita(
 
     override fun pageListParse(response: Response): List<Page> = throw UnsupportedOperationException("Not used")
 
-    override fun searchMangaParse(response: Response): MangasPage =
-        try {
-            val result = response.parseAs<List<SeriesDto>>()
-            // Refresh cache with search results for downstream lookups
-            series = result
-            result.forEach { helper.seriesMap.addSeries(it) }
-
-            val allowed = preferences.allowedLibrariesSearch
-            val filteredSeries =
-                if (allowed.isEmpty()) {
-                    result
-                } else {
-                    result.filter { it.libraryName != null && allowed.contains(it.libraryName) }
-                }
-
-            val mangaList = filteredSeries.map { helper.createSeriesDto(it, apiUrl, apiKey) }
-            MangasPage(mangaList, false)
-        } catch (e: Exception) {
-            Log.e(LOG_TAG, "Error parsing search results", e)
-            // Return empty result instead of throwing exception
-            MangasPage(emptyList(), false)
-        }
+    override fun searchMangaParse(response: Response): MangasPage = parseSeries(response, preferences.allowedLibrariesSearch)
 
     override suspend fun getPageList(chapter: SChapter): List<Page> = loadPageList(chapter)
 
@@ -2691,66 +2667,17 @@ class Kavita(
     // Helper functions for library filtering
 
     // The server has to do the filtering: Mihon stops paging at a page the client filtered empty.
-    private fun FilterV2Dto.restrictToFeedLibraries() {
-        val allowed = preferences.allowedLibrariesFeed
+    private fun FilterV2Dto.restrictToAllowedLibraries(allowed: Set<String>) {
         if (allowed.isEmpty()) return
         // The first browse can run before the metadata load has finished.
         val libraries =
             libraryListMeta.ifEmpty {
                 runCatching {
                     loadMetadata<List<MetadataLibrary>>("$apiUrl/Library/libraries", loginGeneration.get())
-                }.onFailure { Log.e(LOG_TAG, "Failed to load libraries for feed filtering", it) }
+                }.onFailure { Log.e(LOG_TAG, "Failed to load libraries for filtering", it) }
                     .getOrDefault(emptyList())
             }
         restrictToLibraries(libraries.filter { it.name in allowed }.map { it.id })
-    }
-
-    private fun isLibraryAllowedForFeed(manga: SManga): Boolean {
-        val allowedLibraries = preferences.allowedLibrariesFeed
-        if (allowedLibraries.isEmpty()) return true // No filtering applied
-
-        val seriesId = helper.getIdFromUrl(manga.url)
-        val series = series.find { it.id == seriesId }
-
-        // Debug logging
-        Log.d(LOG_TAG, "Feed filtering check:")
-        Log.d(LOG_TAG, "  Allowed libraries: $allowedLibraries")
-        Log.d(LOG_TAG, "  Manga URL: ${manga.url}")
-        Log.d(LOG_TAG, "  Extracted seriesId: $seriesId")
-        Log.d(LOG_TAG, "  Found series: ${series?.name}")
-        Log.d(LOG_TAG, "  Series libraryName: ${series?.libraryName}")
-
-        if (series == null) {
-            val allow = allowedLibraries.isEmpty()
-            Log.w(
-                LOG_TAG,
-                "  Series not found in cache, ${if (allow) "no feed restriction set - allowing" else "blocking (cannot resolve library to apply feed filter)"}",
-            )
-            return allow
-        }
-
-        val libraryName = series.libraryName
-        val isAllowed = allowedLibraries.contains(libraryName)
-        Log.d(LOG_TAG, "  Library '$libraryName' allowed: $isAllowed")
-
-        return isAllowed
-    }
-
-    private fun isLibraryAllowedForSearch(manga: SManga): Boolean {
-        val allowedLibraries = preferences.allowedLibrariesSearch
-        if (allowedLibraries.isEmpty()) return true // No filtering applied
-
-        val seriesId = helper.getIdFromUrl(manga.url)
-        val series = series.find { it.id == seriesId }
-        if (series == null) {
-            Log.d(LOG_TAG, "Search filter: series not in cache for url=${manga.url}, blocking because allowedLibrariesSearch is set.")
-            return false
-        }
-
-        val libraryName = series.libraryName
-        val allowed = libraryName != null && allowedLibraries.contains(libraryName)
-        Log.d(LOG_TAG, "Search filter: library='$libraryName' allowed=$allowed")
-        return allowed
     }
 
     private fun isLibraryAllowedForSuggestions(
