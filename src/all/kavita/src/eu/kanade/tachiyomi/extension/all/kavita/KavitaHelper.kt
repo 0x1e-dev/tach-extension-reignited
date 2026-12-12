@@ -13,10 +13,37 @@ import eu.kanade.tachiyomi.source.model.SManga
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 import okhttp3.Response
+import java.math.RoundingMode
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
+
+/** Orders the chapter list. Only chapters proper also use it as their number. */
+internal fun chapterSortKey(
+    type: ChapterType,
+    chapterNumber: Double,
+    volumeNumber: Double,
+    fileCount: Int,
+): Double =
+    when (type) {
+        // Files merged into one chapter get a salt, so that a new file changes the number
+        ChapterType.Regular, ChapterType.Chapter, ChapterType.Issue -> {
+            if (fileCount > 1) chapterNumber + 0.001 * fileCount.coerceAtMost(99) else chapterNumber
+        }
+
+        // Below chapter 1 and above specials
+        ChapterType.SingleFileVolume -> {
+            volumeNumber / KavitaConstants.VOLUME_NUMBER_OFFSET
+        }
+
+        ChapterType.Special -> {
+            KavitaConstants.UNNUMBERED.toDouble()
+        }
+    }
+
+/** A number as `SChapter.number` and `SChapter.volume` take it, to the 3 decimals Mihon keeps. */
+internal fun formatNumber(value: Double): String = value.toBigDecimal().setScale(3, RoundingMode.HALF_EVEN).stripTrailingZeros().toPlainString()
 
 class KavitaHelper {
     val json =
@@ -349,51 +376,28 @@ class KavitaHelper {
                     }
                 }
 
-            chapter_number =
-                when {
-                    // Regular, Chapter, Issue (1.0, 2.0...)
-                    type == ChapterType.Regular ||
-                        type == ChapterType.Chapter ||
-                        type == ChapterType.Issue -> {
-                        if (chapter.minNumber % 1 != 0.0) {
-                            chapter.minNumber.toFloat()
-                        } else {
-                            chapter.minNumber.toInt().toFloat()
-                        }
-                    }
-
-                    // Volumes and Specials (< 1.0)
-                    else -> {
-                        val rawNum =
-                            try {
-                                if (volume.minNumber % 1 != 0.0) {
-                                    volume.minNumber.toFloat()
-                                } else {
-                                    volume.minNumber.toInt().toFloat()
-                                }
-                            } catch (e: NumberFormatException) {
-                                0f
-                            }
-
-                        when (type) {
-                            // Volume 1 -> 0.0001
-                            ChapterType.SingleFileVolume -> rawNum / KavitaConstants.VOLUME_NUMBER_OFFSET
-
-                            // Specials have no meaningful number; order comes from the source list
-                            ChapterType.Special -> KavitaConstants.UNNUMBERED
-                        }
-                    }
+            // Volumes and specials are unnumbered, so trackers leave them alone
+            when (type) {
+                ChapterType.SingleFileVolume -> {
+                    this.volume = formatNumber(volume.minNumber)
+                    number = null
                 }
+
+                ChapterType.Special -> {
+                    this.volume = null
+                    number = null
+                }
+
+                ChapterType.Regular, ChapterType.Chapter, ChapterType.Issue -> {
+                    number = formatNumber(sortKey(chapter, volume, libraryType))
+                }
+            }
 
             url = "/Chapter/${chapter.id}"
 
-            // Only apply salt to Chapters.
-            // Volumes: would mess up ordering (0.0001+0.002 jumps past volume 2)
-            // Specials: rely on -2 sentinel which needs to remain -2
             if (chapter.fileCount > 1 &&
                 (type == ChapterType.Regular || type == ChapterType.Chapter || type == ChapterType.Issue)
             ) {
-                chapter_number += 0.001f * chapter.fileCount.coerceAtMost(99)
                 url = "$url?split=${chapter.fileCount}"
             }
 
@@ -496,8 +500,14 @@ class KavitaHelper {
             Log.d("KavitaHelper", "  title: '${scanlatorVariables.title}'")
             Log.d("KavitaHelper", "  cleanTitle: '${scanlatorVariables.cleanTitle}'")
 
-            scanlator = processChapterTemplate(scanlatorFormat, scanlatorVariables)
+            scanlators = listOf(processChapterTemplate(scanlatorFormat, scanlatorVariables))
         }
+
+    fun sortKey(
+        chapter: ChapterDto,
+        volume: VolumeDto,
+        libraryType: LibraryTypeEnum? = null,
+    ): Double = chapterSortKey(ChapterType.of(chapter, volume, libraryType), chapter.minNumber, volume.minNumber, chapter.fileCount)
 
     // Strips the markers chapterFromVolume may append to a chapter URL
     internal fun cleanChapterUrl(url: String): String = url.substringBefore("_").substringBefore("?")
@@ -841,7 +851,7 @@ class KavitaHelper {
         genres: List<String>,
         tags: List<String>,
         groupTags: Boolean,
-    ): String =
+    ): List<String> =
         if (groupTags) {
             buildList {
                 libraryName?.takeIf { it.isNotEmpty() }?.let { add("Type:$it") }
@@ -853,9 +863,9 @@ class KavitaHelper {
                 }
                 genres.forEach { add("Genres:$it") }
                 tags.forEach { add("Tags:$it") }
-            }.joinToString(", ")
+            }
         } else {
-            (genres + tags + formats).toSet().toList().sorted().joinToString(", ")
+            (genres + tags + formats).toSet().toList().sorted()
         }
 
     /**

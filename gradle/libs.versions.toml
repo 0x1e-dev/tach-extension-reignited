@@ -12,7 +12,8 @@ gradle-kotlin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.
 gradle-serialization = { module = "org.jetbrains.kotlin:kotlin-serialization", version.ref = "kotlin" }
 gradle-kotlinter = { module = "org.jmailen.gradle:kotlinter-gradle", version = "5.7.0" }
 
-tachiyomi-lib = { module = "com.github.mihonapp:tachiyomix", version = "1.6.0" }
+# shortcut: untagged commit of tachiyomix main, move to the 1.7.0 tag once it is released
+tachiyomi-lib = { module = "com.github.mihonapp:tachiyomix", version = "3467baf88c" }
 
 kotlin-stdlib = { module = "org.jetbrains.kotlin:kotlin-stdlib", version.ref = "kotlin" }
 kotlin-protobuf = { module = "org.jetbrains.kotlinx:kotlinx-serialization-protobuf", version.ref = "serialization" }

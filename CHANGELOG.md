@@ -2,10 +2,21 @@
 
 All notable changes to the Kavita extension in this fork are documented here.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
-Versions refer to the extension's `versionName` (`1.6.$versionCode`, where
+Versions refer to the extension's `versionName` (`1.7.$versionCode`, where
 `versionCode = extVersionCode + kmkVersionCode`).
 
 ## [Unreleased]
+
+### Changed
+
+- Moved to extension library 1.7 (`tachiyomix`). Apps without 1.7 support will
+  not get this update.
+
+### Fixed
+
+- Single-file volumes are no longer marked as read when a series is added to the
+  library. They are now numbered as volumes, so their reading progress is not
+  synced with the Kavita tracker.
 
 ## [1.6.33]
 

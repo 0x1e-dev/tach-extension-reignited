@@ -95,7 +95,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.runCatching
 
-// HttpSource 1.6 deprecates the *Request/*Parse hooks; the suspend API here still builds on them.
+// CatalogueSource.lang is deprecated, but HttpSource still requires it.
 @Suppress("OVERRIDE_DEPRECATION")
 class Kavita(
     private val suffix: String = "",
@@ -354,7 +354,7 @@ class Kavita(
                 .use(::chapterListParse)
         }
 
-    override fun popularMangaParse(response: Response): MangasPage {
+    fun popularMangaParse(response: Response): MangasPage {
         try {
             val result = response.parseAs<List<SeriesDto>>()
             series = result
@@ -403,7 +403,7 @@ class Kavita(
         )
     }
 
-    override fun popularMangaRequest(page: Int): Request {
+    fun popularMangaRequest(page: Int): Request {
         val filter =
             FilterV2Dto(
                 sortOptions = SortOptions(SortFieldEnum.UserRating.type, false),
@@ -427,7 +427,7 @@ class Kavita(
         )
     }
 
-    override fun latestUpdatesRequest(page: Int): Request {
+    fun latestUpdatesRequest(page: Int): Request {
         val filter =
             FilterV2Dto(
                 sortOptions = SortOptions(SortFieldEnum.LastChapterAdded.type, false),
@@ -447,7 +447,7 @@ class Kavita(
         return prepareRequest(page, payload)
     }
 
-    override fun searchMangaRequest(
+    fun searchMangaRequest(
         page: Int,
         query: String,
         filters: FilterList,
@@ -1059,21 +1059,21 @@ class Kavita(
                         }
                     }.distinct()
 
-                val genreString =
+                val genreList =
                     if (groupTags) {
                         buildList {
                             add("Type: Reading List")
                             starting?.let { add("Starting: $it") }
                             ending?.let { add("Ending: $it") }
                             if (allGenres.isNotEmpty()) addAll(allGenres.map { "Genres: $it" })
-                        }.joinToString(", ")
+                        }
                     } else {
                         buildList {
                             starting?.let { add("Starting: $it") }
                             ending?.let { add("Ending: $it") }
                             add("Reading List")
                             if (allGenres.isNotEmpty()) addAll(allGenres)
-                        }.joinToString(", ")
+                        }
                     }
 
                 val hasDates = readingList.startingYear > 0 && readingList.endingYear > 0
@@ -1094,7 +1094,7 @@ class Kavita(
                     // readinglist-cover serves the custom cover when set and a generated one otherwise.
                     thumbnail_url = "$apiUrl/image/readinglist-cover?readingListId=$readingListId&apiKey=$apiKey"
                     description = readingList.summary ?: "Reading List"
-                    genre = genreString
+                    genres = genreList
                     url = manga.url
                     initialized = true
                     this.status = status
@@ -1127,7 +1127,7 @@ class Kavita(
 
     suspend fun getChapterList(manga: SManga): List<SChapter> = loadChapterList(manga)
 
-    override fun mangaDetailsRequest(manga: SManga): Request {
+    fun mangaDetailsRequest(manga: SManga): Request {
         val serieId = helper.getIdFromUrl(manga.url)
         val foundSerie = series.find { dto -> dto.id == serieId }
         return GET(
@@ -1213,7 +1213,7 @@ class Kavita(
         }
     }
 
-    override fun mangaDetailsParse(response: Response): SManga {
+    fun mangaDetailsParse(response: Response): SManga {
         val result =
             try {
                 response.parseAs<SeriesDetailPlusDto>().takeIf {
@@ -1292,7 +1292,7 @@ class Kavita(
                 ).joinToString("\n")
             manga.author = result.writers.joinToString { it.name }
 
-            manga.genre =
+            manga.genres =
                 helper.buildGenreString(
                     libraryName = existingSeries.libraryName,
                     demographic = foundDemographic,
@@ -1342,7 +1342,7 @@ class Kavita(
                 ).joinToString("\n")
             author = result.writers.joinToString { it.name }
 
-            genre =
+            genres =
                 helper.buildGenreString(
                     libraryName = result.getLibraryName(serieDto),
                     demographic = foundDemographic,
@@ -1474,7 +1474,7 @@ class Kavita(
                 }.getOrElse { false }
             } ?: false
 
-        return items.map { item ->
+        return items.sortedBy { it.order }.map { item ->
             SChapter.create().apply {
                 url =
                     when {
@@ -1602,10 +1602,10 @@ class Kavita(
                     } else {
                         0L
                     }
-                chapter_number = item.order.toFloat()
-                scanlator = item.seriesName
+                number = item.order.toString()
+                scanlators = listOf(item.seriesName)
             }
-        }.sortedBy { it.chapter_number }
+        }
     }
 
     /**
@@ -1760,7 +1760,7 @@ class Kavita(
         pushResults("Related" to list, true)
     }
 
-    override fun chapterListRequest(manga: SManga): Request {
+    fun chapterListRequest(manga: SManga): Request {
         val seriesId = helper.getIdFromUrl(manga.url)
         val url = "$apiUrl/Series/volumes?seriesId=$seriesId"
         return GET(url, headersBuilder().build())
@@ -1794,7 +1794,7 @@ class Kavita(
             }
         }
 
-    override fun chapterListParse(response: Response): List<SChapter> {
+    fun chapterListParse(response: Response): List<SChapter> {
         val seriesId = response.request.url.queryParameter("seriesId")?.toIntOrNull()
         if (seriesId != null) {
             showMigrationToast()
@@ -1804,7 +1804,7 @@ class Kavita(
             val libraryType = seriesId?.let { getLibraryType(it) }
             val volumes = response.parseAs<List<VolumeDto>>()
 
-            val allChapters = mutableListOf<SChapter>()
+            val allChapters = mutableListOf<Pair<Double, SChapter>>()
 
             // Get the series name to use as mangaTitle
             val seriesName =
@@ -1928,8 +1928,8 @@ class Kavita(
                         )
 
                     // For singleFileVolume, ensure the scanlator field reflects webtoon terminology
-                    sChapter.scanlator = if (isWebtoon) "Season" else "Volume"
-                    allChapters.add(sChapter)
+                    sChapter.scanlators = listOf(if (isWebtoon) "Season" else "Volume")
+                    allChapters.add(helper.sortKey(chapter, volume, libraryType) to sChapter)
                 } else {
                     // Handle Regular Chapters, Issues, and Specials
                     volume.chapters.forEach { chapter ->
@@ -1945,15 +1945,15 @@ class Kavita(
                                 scanlatorFormat = preferences.scanlatorFormat,
                             )
 
-                        allChapters.add(sChapter)
+                        allChapters.add(helper.sortKey(chapter, volume, libraryType) to sChapter)
                     }
                 }
             }
 
             // Kavita returns ascending reading order; Mihon expects newest-first.
-            // Reverse first so chapter_number ties (all specials share -2) end up in
+            // Reverse first so sort key ties (all specials share -2) end up in
             // reverse server order.
-            return allChapters.asReversed().sortedByDescending { it.chapter_number }
+            return allChapters.asReversed().sortedByDescending { it.first }.map { it.second }
         } catch (e: Exception) {
             Log.e(LOG_TAG, "Unhandled exception parsing chapters", e)
             throw IOException(intl["version_exceptions_chapters_parse"])
@@ -1963,7 +1963,7 @@ class Kavita(
     /**
      * Fetches the "url" of each page from the chapter
      * **/
-    override fun pageListRequest(chapter: SChapter): Request {
+    fun pageListRequest(chapter: SChapter): Request {
         // Handle reading list items differently
         if (chapter.url.contains("readingListId=")) {
             val seriesId = chapter.url.substringAfter("seriesId=").substringBefore("&").toInt()
@@ -2052,7 +2052,6 @@ class Kavita(
                 // Generate pages with consistent URL format
                 return (0 until chapterDetails.pages).map { i ->
                     Page(
-                        index = i,
                         imageUrl = "$apiUrl/Reader/image?chapterId=${chapterDetails.id}&page=$i&extractPdf=true&apiKey=$apiKey",
                     )
                 }
@@ -2093,7 +2092,6 @@ class Kavita(
                 val initialPages =
                     (0 until matchingChapter.pages).map { i ->
                         Page(
-                            index = i,
                             imageUrl = "$apiUrl/Reader/image?chapterId=${matchingChapter.id}&page=$i&extractPdf=true&apiKey=$apiKey",
                         )
                     }
@@ -2101,13 +2099,9 @@ class Kavita(
                 val remainingPages =
                     volume.chapters
                         .sortedBy { it.number.toFloatOrNull() ?: 0f }
-                        .runningFold(initialPages.size) { acc, chapter -> acc + chapter.pages }
-                        .drop(1)
-                        .zip(volume.chapters.sortedBy { it.number.toFloatOrNull() ?: 0f })
-                        .flatMap { (offset, chapter) ->
+                        .flatMap { chapter ->
                             (0 until chapter.pages).map { i ->
                                 Page(
-                                    index = offset - chapter.pages + i,
                                     imageUrl = "$apiUrl/Reader/image?chapterId=${chapter.id}&page=$i&extractPdf=true&apiKey=$apiKey",
                                 )
                             }
@@ -2145,7 +2139,6 @@ class Kavita(
 
                 return (0 until chapterDetails.pages).map { i ->
                     Page(
-                        index = i,
                         imageUrl = "$apiUrl/Reader/image?chapterId=$chapterId&page=$i&extractPdf=true&apiKey=$apiKey",
                     )
                 }
@@ -2155,22 +2148,18 @@ class Kavita(
         } catch (e: Exception) {
             // Fallback to using the scanlator field if we can't get chapter details
             Log.e(LOG_TAG, "Error fetching chapter details, using fallback", e)
-            val fallbackPageCount = chapter.scanlator?.replace(" pages", "")?.toIntOrNull() ?: 1
+            val fallbackPageCount = chapter.scanlators.singleOrNull()?.replace(" pages", "")?.toIntOrNull() ?: 1
             val fallbackId = helper.cleanChapterUrl(chapter.url.substringAfter("/Chapter/").substringAfter("chapter_"))
             return (0 until fallbackPageCount).map { i ->
                 Page(
-                    index = i,
                     imageUrl = "$apiUrl/Reader/image?chapterId=$fallbackId&page=$i&extractPdf=true&apiKey=$apiKey",
                 )
             }
         }
     }
 
-    override fun latestUpdatesParse(response: Response): MangasPage = throw UnsupportedOperationException("Not used")
-
-    override fun pageListParse(response: Response): List<Page> = throw UnsupportedOperationException("Not used")
-
-    override fun searchMangaParse(response: Response): MangasPage =
+    // Not called: search results go through popularMangaParse
+    fun searchMangaParse(response: Response): MangasPage =
         try {
             val result = response.parseAs<List<SeriesDto>>()
             // Refresh cache with search results for downstream lookups
@@ -2198,8 +2187,6 @@ class Kavita(
     override suspend fun getImageUrl(page: Page): String = page.imageUrl.orEmpty()
 
     override fun getHomeUrl(): String = baseUrl
-
-    override fun imageUrlParse(response: Response): String = ""
 
     /*
      * FILTERING
