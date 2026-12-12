@@ -20,7 +20,9 @@ Versions refer to the extension's `versionName` (`1.7.$versionCode`, where
 
 - Single-file volumes are no longer marked as read when a series is added to the
   library. They are now numbered as volumes, so their reading progress is not
-  synced with the Kavita tracker.
+  synced with the Kavita tracker. A series you opened before this update keeps
+  its old numbers until you refresh its chapter list, and volumes already marked
+  as read stay marked.
 
 ## [1.6.33]
 
