@@ -15,6 +15,8 @@ Versions refer to the extension's `versionName` (`1.7.$versionCode`, where
 
 - Moved to extension library 1.7 (`tachiyomix`). Apps without 1.7 support will
   not get this update.
+- Includes the changes of 1.6.34 (safer login when the server changes, requests that can be
+  cancelled); see that section below.
 
 ### Fixed
 
@@ -29,6 +31,22 @@ Versions refer to the extension's `versionName` (`1.7.$versionCode`, where
 - Search now follows "Allowed Libraries in Search". It used the Latest/Popular
   setting before. If you set only that one, search shows all libraries again;
   set the search one too to keep it restricted.
+
+## [1.6.34]
+
+### Changed
+
+- Series details, chapter lists, search, related titles, filter data and login
+  no longer block the thread that asked for them. Login now happens on the
+  network thread, when a request is sent. Leaving a screen while it loads now
+  cancels the request.
+
+### Fixed
+
+- Changing the server in the settings while the extension was loading could send
+  the login token or API key of one server to the other. The token is now checked
+  against the server it is sent to. A request caught by the change fails with
+  "settings changed" and works on retry.
 
 ## [1.6.33]
 
