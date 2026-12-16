@@ -7,11 +7,14 @@ Versions refer to the extension's `versionName` (`1.6.$versionCode`, where
 
 ## [Unreleased]
 
+## [1.6.34]
+
 ### Changed
 
 - Series details, chapter lists, search, related titles, filter data and login
   no longer block the thread that asked for them. Login now happens on the
-  network thread, when a request is sent.
+  network thread, when a request is sent. Leaving a screen while it loads now
+  cancels the request.
 
 ### Fixed
 

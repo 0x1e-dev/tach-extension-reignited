@@ -22,6 +22,23 @@ This repository contains the Kavita extension, compatible with [Komikku](https:/
 
 ### - [Komikku](https://github.com/komikku-app/komikku)
 
+## Tested apps
+
+Checked on a tablet against a real Kavita server with extension 1.6.34
+(library 1.6). A dash means that step was not exercised in that app.
+
+| App | Version | Browse and covers | Details and chapters | Reader |
+|---|---|---|---|---|
+| [Mihon](https://github.com/mihonapp/mihon) | 0.21.3 | ✅ | – | – |
+| [Mihon](https://github.com/mihonapp/mihon) preview | 0.21.3-8334 | ✅ | ✅ | ✅ |
+| [Komikku](https://github.com/komikku-app/komikku) | 1.14.2 | ✅ | ✅ | – |
+| TachiJ2K | 1.8.1 | ✅ | ✅ | ✅ |
+| Yokai | 1.10.2 | ✅ | ✅ | ✅ |
+| TachiSY | 1.13.2 | ✅ | ✅ | ✅ |
+
+Not covered: filters, search, the extension's settings screen and related titles.
+Some apps ask you to trust the extension before it loads.
+
 ## How to add the repo
 
 <a href="https://intradeus.github.io/http-protocol-redirector/?r=tachiyomi://add-repo?url=https://raw.githubusercontent.com/0x1e-dev/tach-extension-reignited/repo/index.min.json">
