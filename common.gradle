@@ -36,7 +36,12 @@ android {
             // android.jar is a stub on the JVM; unmocked calls return defaults instead of throwing.
             returnDefaultValues = true
             // Intl reads assets/i18n/*.properties through the class loader.
-            all { test -> test.classpath = test.classpath + files(projectDir) }
+            all { test ->
+                test.classpath = test.classpath + files(projectDir)
+                // Formatting (decimal separator, messages) must not depend on the developer's machine.
+                test.systemProperty 'user.language', 'en'
+                test.systemProperty 'user.country', 'US'
+            }
         }
     }
 
