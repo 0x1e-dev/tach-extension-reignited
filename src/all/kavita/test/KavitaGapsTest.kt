@@ -190,9 +190,7 @@ class KavitaGapsTest {
     @Test
     fun `another source with an unreadable api url is no duplicate`() {
         val first = fx.source("1")
-        fx.source("2")
-        // the address goes too, or the login of source 2 would write a good api url back
-        fx.prefs("2").edit().putString("APIURL", "not a url").putString("Address", "not a url").commit()
+        fx.prefs("2").edit().putString("APIURL", "not a url").commit()
         val pref = androidx.preference.PreferenceScreen().also { first.setupPreferenceScreen(it) }.preferences.first { it.key == "Address" }
 
         assertFalse(pref.userChanges("${fx.base}/api/opds/new-key"))

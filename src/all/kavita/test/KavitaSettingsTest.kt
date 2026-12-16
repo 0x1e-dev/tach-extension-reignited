@@ -201,7 +201,7 @@ class KavitaSettingsTest {
 
     @Test
     fun `an address used by another source is refused`() {
-        fx.source("2")
+        fx.configure("2")
         fx.prefs("2").edit().putString(KavitaConstants.customSourceNamePref, "Second").commit()
         val first = fx.source("1")
         val pref = addressPref(first)
@@ -214,9 +214,8 @@ class KavitaSettingsTest {
     @Test
     fun `the same address in the same source is no duplicate`() {
         val first = fx.source("1")
-        fx.source("2")
-        // without its address the login of source 2 cannot write the api url back
-        fx.prefs("2").edit().remove("APIURL").remove("Address").commit()
+        fx.configure("2")
+        fx.prefs("2").edit().remove("APIURL").commit()
 
         assertFalse(addressPref(first).userChanges(fx.address))
 
