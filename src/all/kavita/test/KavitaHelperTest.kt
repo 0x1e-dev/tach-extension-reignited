@@ -459,4 +459,75 @@ class KavitaHelperTest {
 
         assertEquals("​Mapped/Lib", named.name)
     }
+
+    // --- odd input --------------------------------------------------------------------------
+
+    private val huge = "99999999999" // only digits, but too big for an Int
+
+    @Test
+    fun `numbers too big for an int are kept as they are`() {
+        val special = volumeDto(min = SPECIAL)
+
+        fun sp(
+            titleName: String? = null,
+            title: String = "",
+            range: String = "",
+        ) = name(chapterDto(number = "0", min = SPECIAL, range = range, title = title, titleName = titleName), special)
+
+        assertEquals("Special $huge", sp(titleName = huge))
+        assertEquals("Special $huge", sp(title = huge))
+        assertEquals("Special $huge", sp(range = huge))
+
+        val sfvCh = chapterDto(number = "-100000", min = -100000.0)
+        assertEquals("Volume $huge", name(sfvCh, volumeDto(min = 3.0, name = huge, chapters = listOf(sfvCh))))
+        assertEquals("Season $huge", name(sfvCh, volumeDto(min = 3.0, name = huge, chapters = listOf(sfvCh)), webtoon = true))
+
+        val unnumbered = volumeDto(min = UNNUMBERED_VOLUME)
+        assertEquals("Issue #$huge", name(chapterDto(number = "5", titleName = huge), unnumbered, library = LibraryTypeEnum.Comic))
+        assertEquals("Chapter $huge", scanlatorOf(chapterDto(number = "5", titleName = huge), volumeDto(min = 2.0)))
+        assertEquals("Issue #$huge", scanlatorOf(chapterDto(number = "5", titleName = huge), unnumbered, LibraryTypeEnum.Comic))
+    }
+
+    private fun scanlatorOf(
+        chapter: eu.kanade.tachiyomi.extension.all.kavita.dto.ChapterDto,
+        volume: eu.kanade.tachiyomi.extension.all.kavita.dto.VolumeDto,
+        library: LibraryTypeEnum? = null,
+    ) = helper.chapterFromVolume(chapter, volume, libraryType = library, chapterTitleFormat = "x", scanlatorFormat = "\$CleanTitle").scanlator.plain()
+
+    @Test
+    fun `a bare numbered abbreviation is spelled out`() {
+        assertEquals("Chapter 8", clean("Ch. 08"))
+        assertEquals("Episode 8", clean("Ch. 08", webtoon = true))
+        assertEquals("Episode 5", clean("Ep. 05"))
+        assertEquals("Episode 5", clean("Ep. 05", webtoon = true))
+        assertEquals("Volume 2", clean("Vol. 02"))
+        assertEquals("Season 2", clean("Vol. 02", webtoon = true))
+        assertEquals("Season 3", clean("S. 03"))
+        assertEquals("Season 3", clean("S. 03", webtoon = true))
+    }
+
+    @Test
+    fun `the demographic can come from the tags alone`() {
+        assertEquals("Seinen", helper.extractDemographicAndFormat(emptyList(), listOf("Seinen")).first)
+        assertEquals("josei", helper.extractDemographic(emptyList(), listOf("josei")).first)
+    }
+
+    @Test
+    fun `size and format come from the files of every kind of chapter`() {
+        val files = listOf(fileDto(bytes = 2 * 1024 * 1024, extension = "epub"))
+
+        fun scan(
+            chapter: eu.kanade.tachiyomi.extension.all.kavita.dto.ChapterDto,
+            volume: eu.kanade.tachiyomi.extension.all.kavita.dto.VolumeDto,
+            library: LibraryTypeEnum? = null,
+            sfv: Double? = null,
+        ) = helper.chapterFromVolume(chapter, volume, sfv, library, scanlatorFormat = "\$Size|\$Format|\$Pages", volumePageCount = volume.pages).scanlator.plain()
+
+        val sfvChapter = chapterDto(number = "-100000", min = -100000.0, files = files)
+
+        assertEquals("2.0 MB|EPUB|5", scan(chapterDto(number = "0", min = SPECIAL, files = files), volumeDto(min = SPECIAL)))
+        assertEquals("2.0 MB|EPUB|5", scan(chapterDto(number = "5", files = files), volumeDto(min = UNNUMBERED_VOLUME), LibraryTypeEnum.Comic))
+        assertEquals("2.0 MB|EPUB|5", scan(sfvChapter, volumeDto(min = 3.0, chapters = listOf(sfvChapter)), sfv = 3.0))
+        assertEquals("||5", scan(chapterDto(number = "5"), volumeDto(min = UNNUMBERED_VOLUME), LibraryTypeEnum.Comic))
+    }
 }
