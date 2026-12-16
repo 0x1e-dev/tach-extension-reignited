@@ -9,9 +9,9 @@ Versions refer to the extension's `versionName` (`1.6.$versionCode`, where
 
 ### Changed
 
-- Series details, chapter lists, search, related titles and filter data no longer
-  block threads while they wait for the server. The login request still does,
-  because the library's `headersBuilder` cannot suspend.
+- Series details, chapter lists, search, related titles, filter data and login
+  no longer block the thread that asked for them. Login now happens on the
+  network thread, when a request is sent.
 
 ### Fixed
 

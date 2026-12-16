@@ -121,7 +121,7 @@ class Kavita(
     override val client: OkHttpClient =
         network.client.newBuilder()
             .dns(Dns.SYSTEM)
-            .addInterceptor { chain -> guardToken(chain) }
+            .addInterceptor { chain -> authorize(chain) }
             .addNetworkInterceptor { chain -> interceptCustomHeaders(chain) }
             .build()
 
@@ -143,7 +143,7 @@ class Kavita(
     override val supportsLatest = true
 
     // Live prefs. Where a URL is built together with the API key, use [server] so both come
-    // from one save; the login token is matched to the server it was issued for in [guardToken].
+    // from one save; the login token is matched to the server it was issued for in [authorize].
     private val apiUrl: String get() = getPrefApiUrl()
     private val apiKey: String get() = getPrefApiKey()
 
@@ -406,16 +406,12 @@ class Kavita(
     private fun prepareRequest(
         page: Int,
         payload: String,
-    ): Request {
-        if (!isLogged) {
-            doLogin()
-        }
-        return POST(
+    ): Request =
+        POST(
             "$apiUrl/series/all-v2?pageNumber=$page&pageSize=20",
             headersBuilder().build(),
             payload.toRequestBody(JSON_MEDIA_TYPE),
         )
-    }
 
     override fun popularMangaRequest(page: Int): Request {
         val filter =
@@ -2314,16 +2310,11 @@ class Kavita(
         constructor(cause: Throwable) : this(null, cause)
     }
 
-    override fun headersBuilder(): Headers.Builder {
-        if (jwtToken.isEmpty()) {
-            doLogin()
-            if (jwtToken.isEmpty()) throw LoginErrorException(intl["login_errors_header_token_empty"])
-        }
-        return Headers.Builder()
+    /** The login token is not here: [authorize] adds it when the request goes out. */
+    override fun headersBuilder(): Headers.Builder =
+        Headers.Builder()
             .add("User-Agent", "Tachiyomi Kavita v${AppInfo.getVersionName()}")
             .add("Content-Type", "application/json")
-            .add("Authorization", "Bearer $jwtToken")
-    }
 
     private fun setupLoginHeaders(): Headers.Builder =
         Headers.Builder()
@@ -2371,20 +2362,34 @@ class Kavita(
         return chain.proceed(requestBuilder.build())
     }
 
+    /** Marks the login request itself, which must go out without a token. */
+    private object NoAuth
+
     /**
-     * Requests are built from live settings, and the token is added separately. If the server
-     * changed in between, the token belongs to another server: send the current token for the
-     * server being called, or fail the request instead of sending the wrong one.
+     * Adds the login token to requests for the configured server, logging in first when there
+     * is none. Interceptors run on an OkHttp thread, so the blocking login never ties up the
+     * caller's coroutine. The token is only added if the server being called is the one that
+     * issued it. A request built for a server the settings no longer point at goes out without
+     * a token, so another server's token is never sent.
      */
-    private fun guardToken(chain: Interceptor.Chain): Response {
+    private fun authorize(chain: Interceptor.Chain): Response {
         val request = chain.request()
-        if (request.header("Authorization") == null) return chain.proceed(request)
-        val (token, issuedFor) = synchronized(tokenLock) { jwtToken to tokenApiUrl.toHttpUrlOrNull() }
-        val current = tokenFor(request.url, token, issuedFor)
-        if (current == null) {
-            Log.w(LOG_TAG, "[Auth] token does not belong to ${request.url.host}; settings changed mid-request")
-            throw IOException(intl["login_errors_settings_changed"])
+        if (request.tag(NoAuth::class.java) != null || !request.url.isSameOriginAs(preferences.serverUrl)) {
+            return chain.proceed(request)
         }
+        try {
+            doLogin()
+        } catch (e: IOException) {
+            throw e
+        } catch (e: Exception) {
+            // An interceptor must throw IOException, or OkHttp replaces the message with "canceled due to ...".
+            throw IOException(e.message, e)
+        }
+        val (token, issuedFor) = synchronized(tokenLock) { jwtToken to tokenApiUrl.toHttpUrlOrNull() }
+        if (token.isEmpty()) throw IOException(intl["login_errors_header_token_empty"])
+        val current =
+            tokenFor(request.url, token, issuedFor)
+                ?: throw IOException(intl["login_errors_settings_changed"])
         return chain.proceed(request.newBuilder().header("Authorization", "Bearer $current").build())
     }
 
@@ -2990,8 +2995,8 @@ class Kavita(
      * ANR the UI. [loginGeneration] is an AtomicInteger; token and generation updates
      * are done under [tokenLock] together with the prefs snapshot used for the request.
      *
-     * shortcut: this blocks the caller, because headersBuilder() is not suspend in the library
-     * API. Every caller already runs on an IO thread; upgrade if the library gains a suspend hook.
+     * Blocking network I/O: call it from [authorize] (an OkHttp thread) or an IO scope, never
+     * from the main thread.
      */
     private fun doLogin() {
         synchronized(tokenLock) {
@@ -3045,7 +3050,7 @@ class Kavita(
                         attemptUrl,
                         setupLoginHeaders().build(),
                         "{}".toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull()),
-                    )
+                    ).newBuilder().tag(NoAuth::class.java, NoAuth).build()
                 noRedirectClient.newCall(request).execute().use { response ->
                     when {
                         response.isSuccessful -> {
