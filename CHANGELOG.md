@@ -7,6 +7,19 @@ Versions refer to the extension's `versionName` (`1.6.$versionCode`, where
 
 ## [Unreleased]
 
+### Changed
+
+- Series details, chapter lists, search, related titles and filter data no longer
+  block threads while they wait for the server. The login request still does,
+  because the library's `headersBuilder` cannot suspend.
+
+### Fixed
+
+- Changing the server in the settings while the extension was loading could send
+  the login token or API key of one server to the other. The token is now checked
+  against the server it is sent to. A request caught by the change fails with
+  "settings changed" and works on retry.
+
 ## [1.6.33]
 
 ### Changed
