@@ -7,6 +7,22 @@ Versions refer to the extension's `versionName` (`1.6.$versionCode`, where
 
 ## [Unreleased]
 
+## [1.6.34]
+
+### Changed
+
+- Series details, chapter lists, search, related titles, filter data and login
+  no longer block the thread that asked for them. Login now happens on the
+  network thread, when a request is sent. Leaving a screen while it loads now
+  cancels the request.
+
+### Fixed
+
+- Changing the server in the settings while the extension was loading could send
+  the login token or API key of one server to the other. The token is now checked
+  against the server it is sent to. A request caught by the change fails with
+  "settings changed" and works on retry.
+
 ## [1.6.33]
 
 ### Changed

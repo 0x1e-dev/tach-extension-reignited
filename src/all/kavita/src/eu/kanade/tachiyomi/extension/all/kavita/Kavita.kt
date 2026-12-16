@@ -121,6 +121,15 @@ class Kavita(
     override val client: OkHttpClient =
         network.client.newBuilder()
             .dns(Dns.SYSTEM)
+            .addInterceptor(
+                AuthInterceptor(
+                    serverUrl = { preferences.serverUrl },
+                    session = { synchronized(tokenLock) { jwtToken to tokenApiUrl.toHttpUrlOrNull() } },
+                    login = { doLogin() },
+                    noTokenMessage = { intl["login_errors_header_token_empty"] },
+                    settingsChangedMessage = { intl["login_errors_settings_changed"] },
+                ),
+            )
             .addNetworkInterceptor { chain -> interceptCustomHeaders(chain) }
             .build()
 
@@ -141,15 +150,22 @@ class Kavita(
     override val lang = "all"
     override val supportsLatest = true
 
-    // Live prefs: URL and Bearer (via headersBuilder) are read separately. A settings
-    // change between the two can pair one server's URL with another's token for that request.
+    // Live prefs. Where a URL is built together with the API key, use [server] so both come
+    // from one save; the login token is matched to the server it was issued for by [AuthInterceptor].
     private val apiUrl: String get() = getPrefApiUrl()
     private val apiKey: String get() = getPrefApiKey()
+
+    /** URL and key read under the lock the settings writer holds, so they never come from two saves. */
+    private val server: Server get() = readServer(tokenLock, { apiUrl }, { apiKey })
     override val baseUrl: String get() = getPrefBaseUrl()
     private val address: String get() = getPrefAddress() // http(s)://host[:port][/path]/api/opds/<api-key>
 
     @Volatile
     private var jwtToken = ""
+
+    /** API URL of the server that issued [jwtToken]; set and cleared together with it under [tokenLock]. */
+    @Volatile
+    private var tokenApiUrl = ""
     private val LOG_TAG = """Kavita_${"[$suffix]_" + preferences.getString(KavitaConstants.customSourceNamePref, "[$suffix]")!!.replace(' ', '_')}"""
 
     @Volatile
@@ -341,7 +357,7 @@ class Kavita(
             }
 
             else -> { // Regular searches (including Want to Read)
-                fetch(searchMangaRequest(page, query, filters))
+                fetch(buildSearchRequest(page, query, filters))
             }
         }
     }
@@ -351,7 +367,7 @@ class Kavita(
             fetchReadingListItems(manga)
         } else {
             client.newCall(chapterListRequest(manga)).await()
-                .use(::chapterListParse)
+                .use { parseChapterList(it) }
         }
 
     override fun popularMangaParse(response: Response): MangasPage {
@@ -362,9 +378,10 @@ class Kavita(
 
             Log.d(LOG_TAG, "Parsing ${result.size} series for popular feed")
 
+            val srv = server
             val allManga =
                 result.map<SeriesDto, SManga> { item ->
-                    helper.createSeriesDto(item, apiUrl, apiKey)
+                    helper.createSeriesDto(item, srv.apiUrl, srv.apiKey)
                 }
 
             Log.d(LOG_TAG, "Created ${allManga.size} titles")
@@ -392,16 +409,12 @@ class Kavita(
     private fun prepareRequest(
         page: Int,
         payload: String,
-    ): Request {
-        if (!isLogged) {
-            doLogin()
-        }
-        return POST(
+    ): Request =
+        POST(
             "$apiUrl/series/all-v2?pageNumber=$page&pageSize=20",
             headersBuilder().build(),
             payload.toRequestBody(JSON_MEDIA_TYPE),
         )
-    }
 
     override fun popularMangaRequest(page: Int): Request {
         val filter =
@@ -447,7 +460,7 @@ class Kavita(
         return prepareRequest(page, payload)
     }
 
-    override fun searchMangaRequest(
+    private suspend fun buildSearchRequest(
         page: Int,
         query: String,
         filters: FilterList,
@@ -498,7 +511,7 @@ class Kavita(
                     headersBuilder().build(),
                     payload.toString().toRequestBody(JSON_MEDIA_TYPE),
                 )
-            client.newCall(request).execute().use {
+            client.newCall(request).await().use {
                 if (it.code == 200) {
                     val decoded_filter = json.decodeFromString<FilterV2Dto>(it.body.string())
                     decoded_filter.applyHideEpub(
@@ -1020,6 +1033,7 @@ class Kavita(
      * **/
 
     private suspend fun loadMangaDetails(manga: SManga): SManga {
+        val srv = server
         val serieId = helper.getIdFromUrl(manga.url)
 
         if (manga.url.contains("source=readinglist")) {
@@ -1037,7 +1051,7 @@ class Kavita(
                         "${readingList.endingYear}-${readingList.endingMonth.toString().padStart(2, '0')}"
                     }
 
-                val itemsRequest = GET("$apiUrl/ReadingList/items?readingListId=$readingListId", headersBuilder().build())
+                val itemsRequest = GET("${srv.apiUrl}/ReadingList/items?readingListId=$readingListId", headersBuilder().build())
                 val items =
                     try {
                         client.newCall(itemsRequest).await().parseAs<List<ReadingListItemDto>>()
@@ -1049,7 +1063,7 @@ class Kavita(
                 val allGenres =
                     items.flatMap { item ->
                         try {
-                            val seriesMetaRequest = GET("$apiUrl/series/metadata?seriesId=${item.seriesId}", headersBuilder().build())
+                            val seriesMetaRequest = GET("${srv.apiUrl}/series/metadata?seriesId=${item.seriesId}", headersBuilder().build())
                             client.newCall(seriesMetaRequest).await()
                                 .parseAs<SeriesDetailPlusDto>()
                                 .genres.map { it.title }
@@ -1092,7 +1106,7 @@ class Kavita(
                     title = (if (readingList.promoted) "🔺 " else "") + readingList.title
                     artist = "${readingList.itemCount} items"
                     // readinglist-cover serves the custom cover when set and a generated one otherwise.
-                    thumbnail_url = "$apiUrl/image/readinglist-cover?readingListId=$readingListId&apiKey=$apiKey"
+                    thumbnail_url = "${srv.apiUrl}/image/readinglist-cover?readingListId=$readingListId&apiKey=${srv.apiKey}"
                     description = readingList.summary ?: "Reading List"
                     genre = genreString
                     url = manga.url
@@ -1103,8 +1117,8 @@ class Kavita(
                 return manga.apply { initialized = true }
             }
         } else {
-            val response = client.newCall(GET("$apiUrl/series/metadata?seriesId=$serieId", headersBuilder().build())).await()
-            return mangaDetailsParse(response).apply { initialized = true }
+            val response = client.newCall(GET("${srv.apiUrl}/series/metadata?seriesId=$serieId", headersBuilder().build())).await()
+            return parseMangaDetails(response).apply { initialized = true }
         }
     }
 
@@ -1141,16 +1155,17 @@ class Kavita(
      * first unread volume/chapter (lowest number), falling back to the most recent one
      * (highest number) once everything is read; otherwise falls back to the static series cover.
      */
-    private fun resolveThumbnailUrl(seriesId: Int?): String {
-        val staticCover = "$apiUrl/image/series-cover?seriesId=${seriesId ?: 0}&apiKey=$apiKey"
+    private suspend fun resolveThumbnailUrl(seriesId: Int?): String {
+        val srv = server
+        val staticCover = "${srv.apiUrl}/image/series-cover?seriesId=${seriesId ?: 0}&apiKey=${srv.apiKey}"
         if (!preferences.LastVolumeCover || seriesId == null) return staticCover
 
         return try {
             Log.d(LOG_TAG, "Fetching volumes for series $seriesId")
             val volumes =
                 client.newCall(
-                    GET("$apiUrl/Series/volumes?seriesId=$seriesId", headersBuilder().build()),
-                ).execute().parseAs<List<VolumeDto>>()
+                    GET("${srv.apiUrl}/Series/volumes?seriesId=$seriesId", headersBuilder().build()),
+                ).await().parseAs<List<VolumeDto>>()
 
             val libraryType = getLibraryType(seriesId)
             val isComicLibrary = libraryType == LibraryTypeEnum.Comic || libraryType == LibraryTypeEnum.ComicVine
@@ -1163,7 +1178,7 @@ class Kavita(
                 if (isComicLibrary && volume.minNumber.toInt() == KavitaConstants.UNNUMBERED_VOLUME) {
                     for (chapter in volume.chapters) {
                         if (chapter.hasCover) {
-                            val url = "$apiUrl/Image/chapter-cover?chapterId=${chapter.id}&apiKey=$apiKey"
+                            val url = "${srv.apiUrl}/Image/chapter-cover?chapterId=${chapter.id}&apiKey=${srv.apiKey}"
                             coverCandidates.add(
                                 Triple(url, chapter.pagesRead < chapter.pages, chapter.number.toFloatOrNull() ?: 0f),
                             )
@@ -1178,7 +1193,7 @@ class Kavita(
                             ChapterType.of(chapter, volume) == ChapterType.SingleFileVolume
                         }
                     if (hasSingleFile && volume.hasCover) {
-                        val url = "$apiUrl/Image/volume-cover?volumeId=${volume.id}&apiKey=$apiKey"
+                        val url = "${srv.apiUrl}/Image/volume-cover?volumeId=${volume.id}&apiKey=${srv.apiKey}"
                         val isUnread = volume.pagesRead < volume.pages
                         val number = volume.minNumber.toFloat()
                         coverCandidates.add(Triple(url, isUnread, number))
@@ -1207,13 +1222,16 @@ class Kavita(
                 // Append cache-busting timestamp to always get the latest cover
                 "$baseUrl&ts=$timestamp"
             } ?: staticCover
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(LOG_TAG, "Error fetching volumes for cover selection", e)
             staticCover
         }
     }
 
-    override fun mangaDetailsParse(response: Response): SManga {
+    private suspend fun parseMangaDetails(response: Response): SManga {
+        val srv = server
         val result =
             try {
                 response.parseAs<SeriesDetailPlusDto>().takeIf {
@@ -1230,10 +1248,12 @@ class Kavita(
                     try {
                         client.newCall(
                             GET(
-                                "$apiUrl/Metadata/series-detail-plus?seriesId=${result.seriesId}",
+                                "${srv.apiUrl}/Metadata/series-detail-plus?seriesId=${result.seriesId}",
                                 headersBuilder().build(),
                             ),
-                        ).execute()
+                        ).await()
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         Log.w(LOG_TAG, "series-detail-plus endpoint failed, falling back to ratings endpoint", e)
                         null
@@ -1265,6 +1285,8 @@ class Kavita(
                         }
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e(LOG_TAG, "Error fetching ratings, using fallback", e)
                 val score = result.ratings.firstOrNull()?.averageScore ?: 0f
@@ -1281,9 +1303,9 @@ class Kavita(
             val filteredGenres = triple.third.first
             val filteredTags = triple.third.second
 
-            val manga = helper.createSeriesDto(existingSeries, apiUrl, apiKey)
+            val manga = helper.createSeriesDto(existingSeries, srv.apiUrl, srv.apiKey)
             manga.title = existingSeries.name
-            manga.url = "$apiUrl/Series/${result.seriesId}"
+            manga.url = "${srv.apiUrl}/Series/${result.seriesId}"
             manga.artist = result.coverArtists.joinToString { it.name }
             manga.description =
                 listOfNotNull(
@@ -1317,8 +1339,8 @@ class Kavita(
             return manga
         }
         val serieDto =
-            client.newCall(GET("$apiUrl/Series/${result.seriesId}", headersBuilder().build()))
-                .execute()
+            client.newCall(GET("${srv.apiUrl}/Series/${result.seriesId}", headersBuilder().build()))
+                .await()
                 .parseAs<SeriesDto>()
 
         return SManga.create().apply {
@@ -1378,6 +1400,7 @@ class Kavita(
 
     private fun readingListParse(response: Response): MangasPage =
         try {
+            val srv = server
             val readingLists = response.parseAs<List<ReadingListDto>>()
             cachedReadingLists = readingLists
             val now = Calendar.getInstance()
@@ -1399,7 +1422,7 @@ class Kavita(
                         artist = "${list.itemCount} items"
                         author = list.ownerUserName
                         // readinglist-cover serves the custom cover when set and a generated one otherwise.
-                        thumbnail_url = "$apiUrl/Image/readinglist-cover?readingListId=${list.id}&apiKey=$apiKey"
+                        thumbnail_url = "${srv.apiUrl}/Image/readinglist-cover?readingListId=${list.id}&apiKey=${srv.apiKey}"
                         description = list.summary ?: "Reading List"
                         url = "$baseUrl/ReadingList/items?readingListId=${list.id}&source=readinglist"
                         initialized = true
@@ -1420,6 +1443,7 @@ class Kavita(
     }
 
     private suspend fun parseReadingListItems(response: Response): List<SChapter> {
+        val srv = server
         val items = response.parseAs<List<ReadingListItemDto>>()
         val readingListId = response.request.url.queryParameter("readingListId")
 
@@ -1428,7 +1452,7 @@ class Kavita(
             firstItem?.let { item ->
                 runCatching<Boolean> {
                     val meta =
-                        client.newCall(GET("$apiUrl/series/metadata?seriesId=${item.seriesId}", headersBuilder().build()))
+                        client.newCall(GET("${srv.apiUrl}/series/metadata?seriesId=${item.seriesId}", headersBuilder().build()))
                             .await().parseAs<SeriesDetailPlusDto>()
 
                     val genreTitles = meta.genres.map { it.title }
@@ -1453,7 +1477,7 @@ class Kavita(
                             ?: series.find { it.id == item.seriesId }?.libraryName
                             ?: runCatching {
                                 val seriesDto =
-                                    client.newCall(GET("$apiUrl/Series/${item.seriesId}", headersBuilder().build()))
+                                    client.newCall(GET("${srv.apiUrl}/Series/${item.seriesId}", headersBuilder().build()))
                                         .await().parseAs<SeriesDto>()
                                 seriesDto.libraryName
                             }.getOrNull()
@@ -1631,7 +1655,8 @@ class Kavita(
             GET(url, headersBuilder().build())
         }
 
-    protected fun relatedMangaListParse(response: Response): List<SManga> {
+    private suspend fun parseRelatedManga(response: Response): List<SManga> {
+        val srv = server
         val requestUrl = response.request.url.toString()
         return try {
             if (requestUrl.contains("/ReadingList/items")) {
@@ -1639,10 +1664,10 @@ class Kavita(
                 items.distinctBy { it.seriesId }.mapNotNull { item ->
                     try {
                         val seriesDto =
-                            client.newCall(GET("$apiUrl/Series/${item.seriesId}", headersBuilder().build()))
-                                .execute().parseAs<SeriesDto>()
+                            client.newCall(GET("${srv.apiUrl}/Series/${item.seriesId}", headersBuilder().build()))
+                                .await().parseAs<SeriesDto>()
 
-                        val manga = helper.createSeriesDto(seriesDto, apiUrl, apiKey)
+                        val manga = helper.createSeriesDto(seriesDto, srv.apiUrl, srv.apiKey)
                         val suggestionLibraryName = seriesDto.libraryName
                         val suggestionLibraryId = seriesDto.libraryId
 
@@ -1654,6 +1679,8 @@ class Kavita(
                                 suggestedLibraryId = suggestionLibraryId,
                             )
                         }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         Log.e(LOG_TAG, "Error fetching series for related reading list", e)
                         null
@@ -1710,7 +1737,7 @@ class Kavita(
                                 ?: libraryListMeta.find { it.id == item.libraryId }?.name
 
                         val manga =
-                            item.toSManga(baseUrl, apiUrl, apiKey).apply {
+                            item.toSManga(baseUrl, srv.apiUrl, srv.apiKey).apply {
                                 if (relation.isNotBlank()) {
                                     title = "[$relation] $title"
                                 } else {
@@ -1732,6 +1759,8 @@ class Kavita(
                 Log.d(LOG_TAG, "Allowed libraries for search: ${preferences.allowedLibrariesSearch}")
                 suggestions
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(LOG_TAG, "Error parsing related manga", e)
             emptyList()
@@ -1750,7 +1779,7 @@ class Kavita(
         val list =
             try {
                 val response = client.newCall(relatedMangaListRequest(manga)).await()
-                relatedMangaListParse(response)
+                parseRelatedManga(response)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -1766,12 +1795,12 @@ class Kavita(
         return GET(url, headersBuilder().build())
     }
 
-    private fun getLibraryType(seriesId: Int): LibraryTypeEnum =
+    private suspend fun getLibraryType(seriesId: Int): LibraryTypeEnum =
         libraryTypeCache[seriesId] ?: run {
             try {
                 val seriesDto =
                     client.newCall(GET("$apiUrl/Series/$seriesId", headersBuilder().build()))
-                        .execute()
+                        .await()
                         .parseAs<SeriesDto>()
 
                 val type =
@@ -1780,7 +1809,7 @@ class Kavita(
                     } ?: run {
                         val library =
                             client.newCall(GET("$apiUrl/Library/${seriesDto.libraryId}", headersBuilder().build()))
-                                .execute()
+                                .await()
                                 .parseAs<LibraryDto>()
                         LibraryTypeEnum.fromInt(library.type)
                     }
@@ -1788,13 +1817,15 @@ class Kavita(
                 val result = type ?: LibraryTypeEnum.Manga // Default fallback
                 libraryTypeCache[seriesId] = result
                 result
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e(LOG_TAG, "Error getting library type for series $seriesId", e)
                 LibraryTypeEnum.Manga // Default fallback
             }
         }
 
-    override fun chapterListParse(response: Response): List<SChapter> {
+    private suspend fun parseChapterList(response: Response): List<SChapter> {
         val seriesId = response.request.url.queryParameter("seriesId")?.toIntOrNull()
         if (seriesId != null) {
             showMigrationToast()
@@ -1811,9 +1842,9 @@ class Kavita(
                 seriesId?.let { id: Int ->
                     // First try from cache
                     series.find { it.id == id }?.name
-                        ?: runCatching {
+                        ?: runCatchingKeepCancel {
                             client.newCall(GET("$apiUrl/Series/$id", headersBuilder().build()))
-                                .execute().parseAs<SeriesDto>().name
+                                .await().parseAs<SeriesDto>().name
                         }.getOrNull()
                 } ?: ""
 
@@ -1822,10 +1853,10 @@ class Kavita(
             // Get series metadata to determine if it's a webtoon
             val isWebtoon =
                 seriesId?.let {
-                    runCatching<Boolean> {
+                    runCatchingKeepCancel<Boolean> {
                         val meta =
                             client.newCall(GET("$apiUrl/series/metadata?seriesId=$it", headersBuilder().build()))
-                                .execute().parseAs<SeriesDetailPlusDto>()
+                                .await().parseAs<SeriesDetailPlusDto>()
                         val genreTitles = meta.genres.map { it.title }
                         val tagTitles = meta.tags.map { it.title }
 
@@ -1846,10 +1877,10 @@ class Kavita(
                         val libraryName =
                             meta.libraryName.takeIf { !it.isNullOrEmpty() }
                                 ?: series.find { it.id == seriesId }?.libraryName
-                                ?: runCatching {
+                                ?: runCatchingKeepCancel {
                                     val seriesDto =
                                         client.newCall(GET("$apiUrl/Series/$seriesId", headersBuilder().build()))
-                                            .execute().parseAs<SeriesDto>()
+                                            .await().parseAs<SeriesDto>()
                                     seriesDto.libraryName
                                 }.getOrNull()
 
@@ -1886,10 +1917,10 @@ class Kavita(
                     helper.seriesMap.addSeries(sDto)
                 } ?: run {
                     // If not in cache, fetch it before processing any volumes
-                    runCatching {
+                    runCatchingKeepCancel {
                         val seriesDto =
                             client.newCall(GET("$apiUrl/Series/$id", headersBuilder().build()))
-                                .execute().parseAs<SeriesDto>()
+                                .await().parseAs<SeriesDto>()
                         helper.seriesMap.addSeries(seriesDto)
                     }.onFailure { e ->
                         Log.e(LOG_TAG, "Failed to fetch series $id for context", e)
@@ -1954,44 +1985,16 @@ class Kavita(
             // Reverse first so chapter_number ties (all specials share -2) end up in
             // reverse server order.
             return allChapters.asReversed().sortedByDescending { it.chapter_number }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(LOG_TAG, "Unhandled exception parsing chapters", e)
             throw IOException(intl["version_exceptions_chapters_parse"])
         }
     }
 
-    /**
-     * Fetches the "url" of each page from the chapter
-     * **/
-    override fun pageListRequest(chapter: SChapter): Request {
-        // Handle reading list items differently
-        if (chapter.url.contains("readingListId=")) {
-            val seriesId = chapter.url.substringAfter("seriesId=").substringBefore("&").toInt()
-            val readingListId = chapter.url.substringAfter("readingListId=").substringBefore("&").toInt()
-
-            // Get the specific chapter ID from the reading list
-            val itemsRequest = GET("$apiUrl/ReadingList/items?readingListId=$readingListId", headersBuilder().build())
-            val items = client.newCall(itemsRequest).execute().parseAs<List<ReadingListItemDto>>()
-
-            val chapterItem =
-                items.find { it.seriesId == seriesId && it.chapterId != null }
-                    ?: throw IOException(intl["error_chapter_not_found"])
-
-            return GET("$apiUrl/${chapterItem.chapterId}", headersBuilder().build())
-        }
-
-        // Handle volume URLs
-        if (chapter.url.startsWith("Volume/")) {
-            val volumeId = chapter.url.substringAfter("Volume/").substringBefore("_")
-            return GET("$apiUrl/Volume/$volumeId", headersBuilder().build())
-        }
-
-        // Original handling for regular chapters
-        val chapterId = helper.cleanChapterUrl(chapter.url)
-        return GET("$apiUrl/$chapterId", headersBuilder().build())
-    }
-
     private suspend fun loadPageList(chapter: SChapter): List<Page> {
+        val srv = server
         // Check if this is a reading list item (has readingListId in URL)
         if (chapter.url.contains("readingListId=")) {
             try {
@@ -2004,7 +2007,7 @@ class Kavita(
                 }
 
                 // Get all items in the reading list to find the specific chapter
-                val itemsRequest = GET("$apiUrl/ReadingList/items?readingListId=$readingListId", headersBuilder().build())
+                val itemsRequest = GET("${srv.apiUrl}/ReadingList/items?readingListId=$readingListId", headersBuilder().build())
                 val items = client.newCall(itemsRequest).await().parseAs<List<ReadingListItemDto>>()
 
                 // Find our specific item in the reading list
@@ -2030,16 +2033,16 @@ class Kavita(
                     when {
                         listItem.chapterId != null -> {
                             // Standard chapter
-                            val request = GET("$apiUrl/Chapter?chapterId=${listItem.chapterId}", headersBuilder().build())
+                            val request = GET("${srv.apiUrl}/Chapter?chapterId=${listItem.chapterId}", headersBuilder().build())
                             client.newCall(request).await().parseAs<ChapterDto>()
                         }
 
                         listItem.volumeId != null -> {
                             // Volume - get first chapter
-                            val volumeRequest = GET("$apiUrl/Volume/${listItem.volumeId}", headersBuilder().build())
+                            val volumeRequest = GET("${srv.apiUrl}/Volume/${listItem.volumeId}", headersBuilder().build())
                             val volume = client.newCall(volumeRequest).await().parseAs<VolumeDto>()
                             volume.chapters.firstOrNull()?.let {
-                                val chapRequest = GET("$apiUrl/Chapter?chapterId=${it.id}", headersBuilder().build())
+                                val chapRequest = GET("${srv.apiUrl}/Chapter?chapterId=${it.id}", headersBuilder().build())
                                 client.newCall(chapRequest).await().parseAs<ChapterDto>()
                             } ?: throw IOException(intl["error_no_chapters_found"])
                         }
@@ -2053,7 +2056,7 @@ class Kavita(
                 return (0 until chapterDetails.pages).map { i ->
                     Page(
                         index = i,
-                        imageUrl = "$apiUrl/Reader/image?chapterId=${chapterDetails.id}&page=$i&extractPdf=true&apiKey=$apiKey",
+                        imageUrl = "${srv.apiUrl}/Reader/image?chapterId=${chapterDetails.id}&page=$i&extractPdf=true&apiKey=${srv.apiKey}",
                     )
                 }
             } catch (e: Exception) {
@@ -2084,7 +2087,7 @@ class Kavita(
                     }
 
                 // Get all pages in this volume
-                val volumeRequest = GET("$apiUrl/Volume/$volumeId", headersBuilder().build())
+                val volumeRequest = GET("${srv.apiUrl}/Volume/$volumeId", headersBuilder().build())
                 val volume = client.newCall(volumeRequest).await().parseAs<VolumeDto>()
                 val matchingChapter =
                     volume.chapters.firstOrNull() // or match a chapterId if available
@@ -2094,7 +2097,7 @@ class Kavita(
                     (0 until matchingChapter.pages).map { i ->
                         Page(
                             index = i,
-                            imageUrl = "$apiUrl/Reader/image?chapterId=${matchingChapter.id}&page=$i&extractPdf=true&apiKey=$apiKey",
+                            imageUrl = "${srv.apiUrl}/Reader/image?chapterId=${matchingChapter.id}&page=$i&extractPdf=true&apiKey=${srv.apiKey}",
                         )
                     }
 
@@ -2108,7 +2111,7 @@ class Kavita(
                             (0 until chapter.pages).map { i ->
                                 Page(
                                     index = offset - chapter.pages + i,
-                                    imageUrl = "$apiUrl/Reader/image?chapterId=${chapter.id}&page=$i&extractPdf=true&apiKey=$apiKey",
+                                    imageUrl = "${srv.apiUrl}/Reader/image?chapterId=${chapter.id}&page=$i&extractPdf=true&apiKey=${srv.apiKey}",
                                 )
                             }
                         }
@@ -2123,7 +2126,7 @@ class Kavita(
                         else -> throw IOException("Invalid chapter URL format")
                     }
 
-                val chapterRequest = GET("$apiUrl/Chapter?chapterId=$chapterId", headersBuilder().build())
+                val chapterRequest = GET("${srv.apiUrl}/Chapter?chapterId=$chapterId", headersBuilder().build())
                 val response = client.newCall(chapterRequest).await()
 
                 if (!response.isSuccessful) {
@@ -2146,7 +2149,7 @@ class Kavita(
                 return (0 until chapterDetails.pages).map { i ->
                     Page(
                         index = i,
-                        imageUrl = "$apiUrl/Reader/image?chapterId=$chapterId&page=$i&extractPdf=true&apiKey=$apiKey",
+                        imageUrl = "${srv.apiUrl}/Reader/image?chapterId=$chapterId&page=$i&extractPdf=true&apiKey=${srv.apiKey}",
                     )
                 }
             }
@@ -2160,7 +2163,7 @@ class Kavita(
             return (0 until fallbackPageCount).map { i ->
                 Page(
                     index = i,
-                    imageUrl = "$apiUrl/Reader/image?chapterId=$fallbackId&page=$i&extractPdf=true&apiKey=$apiKey",
+                    imageUrl = "${srv.apiUrl}/Reader/image?chapterId=$fallbackId&page=$i&extractPdf=true&apiKey=${srv.apiKey}",
                 )
             }
         }
@@ -2310,16 +2313,11 @@ class Kavita(
         constructor(cause: Throwable) : this(null, cause)
     }
 
-    override fun headersBuilder(): Headers.Builder {
-        if (jwtToken.isEmpty()) {
-            doLogin()
-            if (jwtToken.isEmpty()) throw LoginErrorException(intl["login_errors_header_token_empty"])
-        }
-        return Headers.Builder()
+    /** The login token is not here: [AuthInterceptor] adds it when the request goes out. */
+    override fun headersBuilder(): Headers.Builder =
+        Headers.Builder()
             .add("User-Agent", "Tachiyomi Kavita v${AppInfo.getVersionName()}")
             .add("Content-Type", "application/json")
-            .add("Authorization", "Bearer $jwtToken")
-    }
 
     private fun setupLoginHeaders(): Headers.Builder =
         Headers.Builder()
@@ -2366,13 +2364,6 @@ class Kavita(
         }
         return chain.proceed(requestBuilder.build())
     }
-
-    /** Compares scheme, host and effective port, so a downgrade or port change is not trusted. */
-    private fun HttpUrl.isSameOriginAs(other: HttpUrl?): Boolean =
-        other != null &&
-            scheme.equals(other.scheme, ignoreCase = true) &&
-            host.equals(other.host, ignoreCase = true) &&
-            port == other.port
 
     override fun setupPreferenceScreen(screen: PreferenceScreen) {
         val opdsAddressPref =
@@ -2922,6 +2913,7 @@ class Kavita(
     private fun invalidateSession() {
         synchronized(tokenLock) {
             jwtToken = ""
+            tokenApiUrl = ""
             isLogged = false
             loginGeneration.incrementAndGet()
         }
@@ -2957,6 +2949,7 @@ class Kavita(
         synchronized(tokenLock) {
             setupLogin(url)
             jwtToken = ""
+            tokenApiUrl = ""
             isLogged = false
             loginGeneration.incrementAndGet()
         }
@@ -2973,6 +2966,9 @@ class Kavita(
      * that lock). The preference listener never takes [loginLock], so OPDS edits cannot
      * ANR the UI. [loginGeneration] is an AtomicInteger; token and generation updates
      * are done under [tokenLock] together with the prefs snapshot used for the request.
+     *
+     * Blocking network I/O: call it from [AuthInterceptor] (an OkHttp thread) or an IO scope, never
+     * from the main thread.
      */
     private fun doLogin() {
         synchronized(tokenLock) {
@@ -3026,7 +3022,7 @@ class Kavita(
                         attemptUrl,
                         setupLoginHeaders().build(),
                         "{}".toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull()),
-                    )
+                    ).newBuilder().tag(NoAuth::class.java, NoAuth).build()
                 noRedirectClient.newCall(request).execute().use { response ->
                     when {
                         response.isSuccessful -> {
@@ -3053,6 +3049,7 @@ class Kavita(
                                                 .apply()
                                         }
                                         jwtToken = token
+                                        tokenApiUrl = api ?: snapshotApiUrl
                                         isLogged = true
                                         false
                                     }
@@ -3145,13 +3142,15 @@ class Kavita(
 
         val failures = AtomicInteger(0)
 
-        fun <T> loadIfCurrent(
+        suspend fun <T> loadIfCurrent(
             label: String,
-            block: () -> T,
+            block: suspend () -> T,
         ): T? {
             if (generation != loginGeneration.get()) return null
             return try {
                 block().also { Log.d(LOG_TAG, "Loaded $label") }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 failures.incrementAndGet()
                 Log.e(LOG_TAG, "Failed to load $label", e)
@@ -3227,9 +3226,11 @@ class Kavita(
         try {
             val serverInfoDto =
                 client.newCall(GET("$baseApi/Server/server-info-slim", headersBuilder().build()))
-                    .execute()
+                    .await()
                     .parseAs<ServerInfoDto>()
             Log.d(LOG_TAG, "Kavita version: ${serverInfoDto.kavitaVersion}")
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(LOG_TAG, "Failed to get server info", e)
         }
@@ -3273,7 +3274,7 @@ class Kavita(
 
     // Cached metadata loading with TTL.
     // [expectedGeneration] when set: skip cache write if OPDS settings changed mid-fetch.
-    private inline fun <reified T> loadMetadata(
+    private suspend inline fun <reified T> loadMetadata(
         url: String,
         expectedGeneration: Int? = null,
     ): T {
@@ -3292,7 +3293,7 @@ class Kavita(
         Log.d(LOG_TAG, "Fetching fresh metadata for ${T::class.simpleName} from $url")
         val data =
             client.newCall(GET(url, headersBuilder().build()))
-                .execute()
+                .await()
                 .parseAs<T>()
 
         if (expectedGeneration == null || expectedGeneration == loginGeneration.get()) {
