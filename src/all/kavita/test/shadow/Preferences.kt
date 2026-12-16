@@ -94,5 +94,11 @@ class PreferenceScreen {
     val preferences = mutableListOf<Preference>()
     val context: Context? = null
 
-    fun addPreference(p: Preference): Boolean = preferences.add(p)
+    /** A key the host refuses, so [addPreference] throws for it. */
+    var rejectKey: String? = null
+
+    fun addPreference(p: Preference): Boolean {
+        check(p.key == null || p.key != rejectKey) { "rejected ${p.key}" }
+        return preferences.add(p)
+    }
 }

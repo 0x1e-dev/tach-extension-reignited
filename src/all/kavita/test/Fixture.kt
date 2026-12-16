@@ -21,6 +21,10 @@ import java.util.concurrent.TimeUnit
 class FakePrefs : SharedPreferences {
     val data = ConcurrentHashMap<String, Any>()
 
+    /** Makes clear() throw, like a store that cannot be written. */
+    @Volatile
+    var failOnClear = false
+
     override fun getAll(): MutableMap<String, *> = data.toMutableMap()
 
     override fun getString(
@@ -102,7 +106,11 @@ class FakePrefs : SharedPreferences {
 
             override fun remove(key: String?) = apply { puts[key!!] = null }
 
-            override fun clear() = apply { clear = true }
+            override fun clear() =
+                apply {
+                    check(!failOnClear) { "store is read-only" }
+                    clear = true
+                }
 
             override fun commit(): Boolean {
                 if (clear) data.clear()

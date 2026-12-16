@@ -39,6 +39,7 @@ open class AlertDialog {
             }
 
         fun show(): AlertDialog {
+            check(!failOnShow) { "no dialogs on this host" }
             last = this
             return AlertDialog()
         }
@@ -48,5 +49,9 @@ open class AlertDialog {
         /** The last dialog a test caused to be shown. */
         @Volatile
         var last: Builder? = null
+
+        /** Makes [Builder.show] throw, like a host that cannot show dialogs. */
+        @Volatile
+        var failOnShow = false
     }
 }
