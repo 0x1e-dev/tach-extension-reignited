@@ -215,7 +215,8 @@ class KavitaSettingsTest {
     fun `the same address in the same source is no duplicate`() {
         val first = fx.source("1")
         fx.source("2")
-        fx.prefs("2").edit().remove("APIURL").commit()
+        // without its address the login of source 2 cannot write the api url back
+        fx.prefs("2").edit().remove("APIURL").remove("Address").commit()
 
         assertFalse(addressPref(first).userChanges(fx.address))
 
