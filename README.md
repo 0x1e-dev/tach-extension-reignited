@@ -39,6 +39,17 @@ Checked on a tablet against a real Kavita server with extension 1.6.34
 Not covered: filters, search, the extension's settings screen and related titles.
 Some apps ask you to trust the extension before it loads.
 
+### Extension 1.7 (library 1.7, not released yet)
+
+Same checks with the 1.7 build (1.7.33, before 1.6.34 was merged in). Only the Mihon
+preview has been tried, and only with the build declared as library 1.6, because that
+preview refuses to load an extension declared as 1.7. It showed chapter thumbnails.
+Apps on library 1.6 cannot run the 1.7 build: it crashed there when opening a title.
+
+| App | Version | Browse and covers | Details and chapters | Reader |
+|---|---|---|---|---|
+| [Mihon](https://github.com/mihonapp/mihon) preview | 0.21.3-8334 | ✅ | ✅ | ✅ |
+
 ## How to add the repo
 
 <a href="https://intradeus.github.io/http-protocol-redirector/?r=tachiyomi://add-repo?url=https://raw.githubusercontent.com/0x1e-dev/tach-extension-reignited/repo/index.min.json">
