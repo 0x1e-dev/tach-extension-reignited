@@ -121,7 +121,15 @@ class Kavita(
     override val client: OkHttpClient =
         network.client.newBuilder()
             .dns(Dns.SYSTEM)
-            .addInterceptor { chain -> authorize(chain) }
+            .addInterceptor(
+                AuthInterceptor(
+                    serverUrl = { preferences.serverUrl },
+                    session = { synchronized(tokenLock) { jwtToken to tokenApiUrl.toHttpUrlOrNull() } },
+                    login = { doLogin() },
+                    noTokenMessage = { intl["login_errors_header_token_empty"] },
+                    settingsChangedMessage = { intl["login_errors_settings_changed"] },
+                ),
+            )
             .addNetworkInterceptor { chain -> interceptCustomHeaders(chain) }
             .build()
 
@@ -143,17 +151,12 @@ class Kavita(
     override val supportsLatest = true
 
     // Live prefs. Where a URL is built together with the API key, use [server] so both come
-    // from one save; the login token is matched to the server it was issued for in [authorize].
+    // from one save; the login token is matched to the server it was issued for by [AuthInterceptor].
     private val apiUrl: String get() = getPrefApiUrl()
     private val apiKey: String get() = getPrefApiKey()
 
-    private class Server(
-        val apiUrl: String,
-        val apiKey: String,
-    )
-
     /** URL and key read under the lock the settings writer holds, so they never come from two saves. */
-    private val server: Server get() = synchronized(tokenLock) { Server(apiUrl, apiKey) }
+    private val server: Server get() = readServer(tokenLock, { apiUrl }, { apiKey })
     override val baseUrl: String get() = getPrefBaseUrl()
     private val address: String get() = getPrefAddress() // http(s)://host[:port][/path]/api/opds/<api-key>
 
@@ -2310,7 +2313,7 @@ class Kavita(
         constructor(cause: Throwable) : this(null, cause)
     }
 
-    /** The login token is not here: [authorize] adds it when the request goes out. */
+    /** The login token is not here: [AuthInterceptor] adds it when the request goes out. */
     override fun headersBuilder(): Headers.Builder =
         Headers.Builder()
             .add("User-Agent", "Tachiyomi Kavita v${AppInfo.getVersionName()}")
@@ -2360,37 +2363,6 @@ class Kavita(
             }
         }
         return chain.proceed(requestBuilder.build())
-    }
-
-    /** Marks the login request itself, which must go out without a token. */
-    private object NoAuth
-
-    /**
-     * Adds the login token to requests for the configured server, logging in first when there
-     * is none. Interceptors run on an OkHttp thread, so the blocking login never ties up the
-     * caller's coroutine. The token is only added if the server being called is the one that
-     * issued it. A request built for a server the settings no longer point at goes out without
-     * a token, so another server's token is never sent.
-     */
-    private fun authorize(chain: Interceptor.Chain): Response {
-        val request = chain.request()
-        if (request.tag(NoAuth::class.java) != null || !request.url.isSameOriginAs(preferences.serverUrl)) {
-            return chain.proceed(request)
-        }
-        try {
-            doLogin()
-        } catch (e: IOException) {
-            throw e
-        } catch (e: Exception) {
-            // An interceptor must throw IOException, or OkHttp replaces the message with "canceled due to ...".
-            throw IOException(e.message, e)
-        }
-        val (token, issuedFor) = synchronized(tokenLock) { jwtToken to tokenApiUrl.toHttpUrlOrNull() }
-        if (token.isEmpty()) throw IOException(intl["login_errors_header_token_empty"])
-        val current =
-            tokenFor(request.url, token, issuedFor)
-                ?: throw IOException(intl["login_errors_settings_changed"])
-        return chain.proceed(request.newBuilder().header("Authorization", "Bearer $current").build())
     }
 
     override fun setupPreferenceScreen(screen: PreferenceScreen) {
@@ -2995,7 +2967,7 @@ class Kavita(
      * ANR the UI. [loginGeneration] is an AtomicInteger; token and generation updates
      * are done under [tokenLock] together with the prefs snapshot used for the request.
      *
-     * Blocking network I/O: call it from [authorize] (an OkHttp thread) or an IO scope, never
+     * Blocking network I/O: call it from [AuthInterceptor] (an OkHttp thread) or an IO scope, never
      * from the main thread.
      */
     private fun doLogin() {
