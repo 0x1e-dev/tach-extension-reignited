@@ -14,6 +14,8 @@
 
 This repository contains the Kavita extension, compatible with [Komikku](https://github.com/komikku-app/komikku), [Mihon](https://github.com/mihonapp/mihon), Tachiyomi, and other forks.
 
+> **Known issue:** with Mihon, volumes of a Kavita series can be marked as read by mistake. See [Volume sync problem and status](docs/volume-sync.md).
+
 ## Recommended & Tested
 
 ### - [Mihon](https://github.com/mihonapp/mihon)
