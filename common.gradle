@@ -31,6 +31,15 @@ android {
         }
     }
 
+    testOptions {
+        unitTests {
+            // android.jar is a stub on the JVM; unmocked calls return defaults instead of throwing.
+            returnDefaultValues = true
+            // Intl reads assets/i18n/*.properties through the class loader.
+            all { test -> test.classpath = test.classpath + files(projectDir) }
+        }
+    }
+
     defaultConfig {
         minSdk AndroidConfig.minSdk
         targetSdk AndroidConfig.targetSdk
