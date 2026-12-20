@@ -65,6 +65,7 @@ class AuthInterceptorTest {
     private var issuedFor: HttpUrl? = api
     private var configured: HttpUrl? = api
     private var loginFailure: Exception? = null
+    private val codes = ArrayDeque<Int>()
 
     private fun client(): OkHttpClient =
         OkHttpClient
@@ -82,6 +83,10 @@ class AuthInterceptorTest {
                     },
                     noTokenMessage = { "no token" },
                     settingsChangedMessage = { "settings changed" },
+                    expire = { stale ->
+                        events += "expire $stale"
+                        token = "fresh"
+                    },
                 ),
             ).addInterceptor { chain ->
                 // Stands in for the network: records what would have been sent.
@@ -90,8 +95,8 @@ class AuthInterceptorTest {
                     .Builder()
                     .request(chain.request())
                     .protocol(Protocol.HTTP_1_1)
-                    .code(200)
-                    .message("OK")
+                    .code(codes.removeFirstOrNull() ?: 200)
+                    .message("m")
                     .build()
             }.build()
 
@@ -122,6 +127,25 @@ class AuthInterceptorTest {
 
         assertEquals(listOf("login", "session"), events)
         assertEquals("Bearer tok", sent.single().header("Authorization"))
+    }
+
+    @Test
+    fun `a refused token is expired, the login repeated and the request sent again`() {
+        codes += 401
+
+        call("https://a.example:5000/api/Series/1".toHttpUrl())
+
+        assertEquals(listOf("login", "session", "expire tok", "login", "session"), events)
+        assertEquals(listOf("Bearer tok", "Bearer fresh"), sent.map { it.header("Authorization") })
+    }
+
+    @Test
+    fun `a second refusal is handed to the caller instead of looping`() {
+        codes += listOf(401, 401)
+
+        call("https://a.example:5000/api/Series/1".toHttpUrl())
+
+        assertEquals(2, sent.size)
     }
 
     @Test

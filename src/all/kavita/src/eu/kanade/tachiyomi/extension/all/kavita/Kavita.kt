@@ -129,6 +129,15 @@ class Kavita(
                     login = { doLogin() },
                     noTokenMessage = { intl["login_errors_header_token_empty"] },
                     settingsChangedMessage = { intl["login_errors_settings_changed"] },
+                    expire = { stale ->
+                        // Only the token that was refused: a newer one from a concurrent login stays.
+                        synchronized(tokenLock) {
+                            if (jwtToken == stale) {
+                                jwtToken = ""
+                                isLogged = false
+                            }
+                        }
+                    },
                 ),
             )
             .addNetworkInterceptor { chain -> interceptCustomHeaders(chain) }
