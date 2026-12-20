@@ -127,7 +127,7 @@ class KavitaGapsTest {
         assertEquals(2, call<eu.kanade.tachiyomi.source.model.MangasPage>(source, "searchMangaParse", response(200, series))!!.mangas.size)
         fx.prefs().edit().putStringSet("allowedLibrariesSearch", setOf("Comics")).commit()
         assertEquals(listOf("Two"), call<eu.kanade.tachiyomi.source.model.MangasPage>(source, "searchMangaParse", response(200, series))!!.mangas.map { it.title })
-        assertTrue(call<eu.kanade.tachiyomi.source.model.MangasPage>(source, "searchMangaParse", response(500, "{}"))!!.mangas.isEmpty())
+        assertTrue(runCatching { call<Any>(source, "searchMangaParse", response(200, "{}")) }.exceptionOrNull() is IOException)
         assertEquals("", call<String>(source, "imageUrlParse", response(200, "")))
         assertTrue(runCatching { call<Any>(source, "latestUpdatesParse", response(200, "")) }.exceptionOrNull() is UnsupportedOperationException)
         assertTrue(runCatching { call<Any>(source, "pageListParse", response(200, "")) }.exceptionOrNull() is UnsupportedOperationException)
@@ -135,28 +135,29 @@ class KavitaGapsTest {
     }
 
     @Test
-    fun `the search allow list only lets known libraries through`() {
-        fx.route("POST", "/api/series/all-v2") { seriesResponse(series(7, "Berserk", library = "Manga")) }
+    fun `the feed allow list goes to the server and still filters what comes back`() {
+        fx.metadata(libraries = """[{"id":4,"name":"Manga","type":0},{"id":5,"name":"Comics","type":1}]""")
+        fx.route("POST", "/api/series/all-v2") { seriesResponse(series(7, "Berserk", library = "Manga"), series(8, "Other", library = "Comics")) }
+        fx.prefs().edit().putStringSet("allowedLibrariesFeed", setOf("Manga")).commit()
         val source = fx.source()
-        val allowed = { m: SManga -> call<Boolean>(source, "isLibraryAllowedForSearch", m)!! }
 
-        assertTrue(allowed(manga("/Series/7")))
-        fx.prefs().edit().putStringSet("allowedLibrariesSearch", setOf("Comics")).commit()
-        assertFalse("not cached", allowed(manga("/Series/7")))
-        runBlocking { source.getPopularManga(1) }
-        assertFalse(allowed(manga("/Series/7")))
-        fx.prefs().edit().putStringSet("allowedLibrariesSearch", setOf("Manga")).commit()
-        assertTrue(allowed(manga("/Series/7")))
+        val page = runBlocking { source.getPopularManga(1) }
+
+        assertEquals(listOf("Berserk"), page.mangas.map { it.title })
+        assertTrue(fx.requestsTo("/api/series/all-v2").last().bodyText().contains("\"value\":\"4\""))
     }
 
     @Test
-    fun `the feed allow list blocks what it cannot place`() {
+    fun `an allow list that matches no known library is left to the client filter`() {
+        fx.metadata(libraries = """[{"id":4,"name":"Manga","type":0}]""")
+        fx.route("POST", "/api/series/all-v2") { seriesResponse(series(7, "Berserk", library = "Manga")) }
+        fx.prefs().edit().putStringSet("allowedLibrariesFeed", setOf("Gone")).commit()
         val source = fx.source()
-        val allowed = { m: SManga -> call<Boolean>(source, "isLibraryAllowedForFeed", m)!! }
 
-        assertTrue(allowed(manga("/Series/7")))
-        fx.prefs().edit().putStringSet("allowedLibrariesFeed", setOf("Manga")).commit()
-        assertFalse(allowed(manga("/Series/7")))
+        val page = runBlocking { source.getPopularManga(1) }
+
+        assertTrue(page.mangas.isEmpty())
+        assertFalse(fx.requestsTo("/api/series/all-v2").last().bodyText().contains("\"field\":19"))
     }
 
     @Test

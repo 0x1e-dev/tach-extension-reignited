@@ -59,6 +59,26 @@ fun FilterV2Dto.applyHideEpub(hideEpub: Boolean) {
     }
 }
 
+/**
+ * Narrows the query to the [allowed] library ids, so the server pages over those only.
+ *
+ * An existing library include is replaced by the overlap, not added to: the server ORs
+ * all included ids together.
+ */
+fun FilterV2Dto.restrictToLibraries(allowed: List<Int>) {
+    val includes =
+        statements.filter {
+            it.field == FilterField.Libraries.type &&
+                (it.comparison == FilterComparison.Contains.type || it.comparison == FilterComparison.Equal.type)
+        }
+    val picked = includes.flatMap { it.value.split(",") }.mapNotNull { it.trim().toIntOrNull() }
+    val ids = if (picked.isEmpty()) allowed else allowed.filter { it in picked }
+    // No overlap or unknown names: leave the query alone, the client-side filter still applies.
+    if (ids.isEmpty()) return
+    statements.removeAll(includes)
+    addStatement(FilterComparison.Contains, FilterField.Libraries, ids)
+}
+
 @Serializable
 data class FilterStatementDto(
     val comparison: Int,

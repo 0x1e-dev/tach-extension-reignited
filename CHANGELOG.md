@@ -7,6 +7,21 @@ Versions refer to the extension's `versionName` (`1.6.$versionCode`, where
 
 ## [Unreleased]
 
+## [1.6.35]
+
+### Fixed
+
+- With "Allowed Libraries on Latest/Popular Feeds" set, browsing or searching
+  could stop early with "No results found" and hide the rest of the list. The
+  server now filters by library, so pages are full.
+- Search now follows "Allowed Libraries in Search". It used the Latest/Popular
+  setting before. If you set only that one, search shows all libraries again;
+  set the search one too to keep it restricted.
+- After the login token expired, or the server restarted and dropped its sessions
+  (Kavita 0.9.2 does this once on update), every request failed with
+  "Authentication expired" until the app was closed and reopened. The extension now
+  logs in again by itself and repeats the request.
+
 ## [1.6.34]
 
 ### Changed
