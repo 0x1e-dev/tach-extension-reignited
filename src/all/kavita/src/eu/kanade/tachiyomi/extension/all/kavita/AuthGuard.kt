@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.extension.all.kavita
 
 import okhttp3.HttpUrl
 import okhttp3.Interceptor
+import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
 import kotlin.coroutines.cancellation.CancellationException
@@ -42,7 +43,9 @@ internal object NoAuth
  * none. Interceptors run on an OkHttp thread, so the blocking [login] never ties up the caller's
  * coroutine. The token is only added if the server being called is the one that issued it. A
  * request built for a server the settings no longer point at goes out without a token, so
- * another server's token is never sent.
+ * another server's token is never sent. A 401 means the server no longer accepts that token
+ * (it expired, or the server restarted and dropped its sessions): the token is expired, the
+ * login repeated and the request sent once more.
  */
 internal class AuthInterceptor(
     private val serverUrl: () -> HttpUrl?,
@@ -50,12 +53,24 @@ internal class AuthInterceptor(
     private val login: () -> Unit,
     private val noTokenMessage: () -> String,
     private val settingsChangedMessage: () -> String,
+    private val expire: (String) -> Unit,
 ) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
         if (request.tag(NoAuth::class.java) != null || !request.url.isSameOriginAs(serverUrl())) {
             return chain.proceed(request)
         }
+        val (response, sentToken) = send(chain, request)
+        if (response.code != 401) return response
+        response.close()
+        expire(sentToken)
+        return send(chain, request).first
+    }
+
+    private fun send(
+        chain: Interceptor.Chain,
+        request: Request,
+    ): Pair<Response, String> {
         try {
             login()
         } catch (e: IOException) {
@@ -67,7 +82,7 @@ internal class AuthInterceptor(
         val (token, issuedFor) = session()
         if (token.isEmpty()) throw IOException(noTokenMessage())
         val current = tokenFor(request.url, token, issuedFor) ?: throw IOException(settingsChangedMessage())
-        return chain.proceed(request.newBuilder().header("Authorization", "Bearer $current").build())
+        return chain.proceed(request.newBuilder().header("Authorization", "Bearer $current").build()) to current
     }
 }
 
